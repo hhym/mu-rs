@@ -1,0 +1,22 @@
+[package]
+name = "mu-ui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "μ (Mu) 的桌面界面,Slint 实现"
+
+[[bin]]
+name = "mu"
+path = "src/main.rs"
+
+[dependencies]
+mu-core = { path = "../mu-core" }
+mu-playback = { path = "../mu-playback" }
+mu-lyrics = { path = "../mu-lyrics" }
+anyhow.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+slint = "1"
+
+[build-dependencies]
+slint-build = "1"

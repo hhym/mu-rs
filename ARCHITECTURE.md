@@ -1,0 +1,246 @@
+# μ · Mu 的 Rust 重写:架构方案
+
+对象仓库:<https://github.com/Kreogist/Mu>(C++/Qt5,GPL-2.0,最后一次提交 2019-08)
+本文档描述 Rust 版的分层、关键决策、以及从原版迁移时的取舍。
+
+---
+
+## 1. 原版到底由什么组成
+
+原版不是单体播放器,而是"一个内核 + 五类插件"。仓库 579 个 C/C++ 文件里,237 个是插件 SDK 头文件。
+
+| 原版目录 | 职责 | 插件数 |
+|---|---|---|
+| `src/core` | 插件管理器、主窗口框架 | — |
+| `src/plugin/knmusicplugin/plugin/knmusicbackend*` | 音频后端:BASS / GStreamer / mpv / QtAV | 4 |
+| `.../knmusictag*` | 标签读写:ID3v1、ID3v2、APEv2、FLAC、M4A、WMA、FFmpeg | 7 |
+| `.../knmusic*lyrics` | 在线歌词:网易、QQ、酷狗、虾米、TTPlayer | 5 |
+| `.../knmusicplaylist*parser` | 列表格式:m3u、ttpl、wpl、xspf、iTunes XML | 5 |
+| `.../knmusicstore*` | 音乐商店(网易后端,已随 API 变更失效) | 1 |
+| `.../knmusiclibrary` `knmusicplaylist` `knmusicmainplayer` … | 曲库、列表、播放器、迷你播放器、详情面板等 UI 组件 | 十余个 |
+
+结论:**真正要重写的是 UI 与交互,后端的绝大多数能力在 Rust 生态里有成熟对应物。**
+
+---
+
+## 2. 工作区划分
+
+```
+mu-rs/
+├── crates/
+│   ├── mu-core/        # 领域核心:零 UI、零音频依赖,可单测、可复用(将来做 CLI / 服务端)
+│   │   ├── model.rs    #   Track 领域模型
+│   │   ├── tagging.rs  #   lofty 读写标签(替代 7 个 tag 插件)
+│   │   ├── library.rs  #   目录扫描 + SQLite 索引 + 增量
+│   │   ├── query.rs    #   多条件检索(AND/OR)
+│   │   ├── queue.rs    #   播放队列状态机(顺序/循环/单曲/随机)
+│   │   ├── playlist.rs #   m3u/xspf/wpl/iTunes XML/ttpl 解析
+│   │   ├── lyrics.rs   #   LRC 解析与时间轴定位
+│   │   └── artwork.rs  #   封面提取(内嵌 / 目录封面)与落盘缓存
+│   ├── mu-playback/    # 播放引擎抽象 + rodio 实现 + Null 降级实现
+│   ├── mu-lyrics/      # 歌词 provider 链 + LRCLib 客户端 + 磁盘缓存
+│   └── mu-ui/          # Slint 界面与事件装配(唯一二进制 mu)
+└── samples/            # 演示曲库(ffmpeg 生成)
+```
+
+依赖方向严格单向:`mu-ui → {mu-playback, mu-lyrics} → mu-core`。`mu-core` 不依赖另外三者。
+
+**为什么把 core 单独抽出来**:原版的标签解析、列表解析、曲库模型全部和 Qt 的对象系统耦合,导致无法脱离 GUI 测试。Rust 版让这些能力可以在无头环境(CI、服务器、将来的 Web 端)直接用 —— 这不是洁癖,`cargo test -p mu-core` 39 个用例就是这个划分的直接收益。
+
+---
+
+## 3. 关键决策
+
+### 3.1 插件机制:编译期 trait 起步,不照抄 QPluginLoader
+
+原版用 `QPluginLoader` 加载 `.so/.dll`,因为 Qt 的元对象系统自带 ABI 稳定与反射。Rust 没有稳定 ABI,直接平移等于给自己造一个不稳定的 C ABI 层。
+
+分期方案:
+
+| 阶段 | 机制 | 代价 |
+|---|---|---|
+| M1(当前) | `dyn PlaybackEngine` 等 trait + 编译期实现 + cargo feature 选择 | 加插件要重新编译,但零运行时风险 |
+| M2 | wasmtime 沙箱插件,宿主提供 WIT 接口 | 一个插件 = 一个 `.wasm`,可第三方分发;需要设计 ABI 版本化 |
+| M3(可选) | 子进程 + JSON-RPC | 适合重型后端(如独立进程的 mpv),崩溃隔离 |
+
+**不建议**用 `libloading` 加载 Rust `cdylib` 做插件:编译器版本、panic 策略、std 版本任何一项不一致都会 UB。
+
+### 3.2 音频后端:双解码路径(原生 + ffmpeg 进程)
+
+一个 `RodioEngine` 内部有两条解码路径,共用同一个 `rodio::Sink`,上层无感:
+
+| 路径 | 适用 | 实现 | 定位 |
+|---|---|---|---|
+| 原生 | mp3 / flac / ogg / opus / wav / m4a / aac / alac / aiff | rodio + symphonia,进程内解码 | `sink.try_seek` 精确跳转 |
+| 外部 | ape / wma / wv / tak / dsd(dsf,dff) / mpc / dts / ac3 … | 拉起 `ffmpeg` 输出 `s16le` PCM,经有界通道喂给 rodio | 重启解码进程 + 时间基准前移 |
+
+选择逻辑:先看后缀表,原生解码失败再回退到 ffmpeg;文件不存在时直接报错,不回退(否则会拿到"启动即退"的空管道 —— 这条是实测踩出来的)。
+
+- 为什么不是 libmpv:骨架阶段需要**可验证**。本机 `apt` 不可用、装不上 libmpv,写一套未测过的 FFI 比不写更糟。ffmpeg 进程方案在这里能端到端跑通(单测里真跑 ffmpeg 解一首 WMA),且覆盖的格式面比 symphonia 大得多。
+- 代价:外部路径无法原地 seek(要重启进程)、无 gapless、PCM 固定 44.1kHz/立体声。这三项正是 libmpv 的强项,后续按同一 `PlaybackEngine` trait 加 `MpvEngine` 即可替换,UI 零改动。
+- 没有音频设备时(云主机/CI)自动降级为 `NullEngine`,用系统时钟模拟进度,保证 UI 与索引链路仍可运行、可截图验证。
+
+### 3.3 UI:Slint
+
+原版界面是重度自绘(Qt Widgets + 自定义 paintEvent + 动画:主窗口头部、迷你播放器、详情面板、滚动动效)。
+
+迷你播放器拆成独立的 `.slint` 文件(`ui/mini.slint`)编译成第二个窗口,`Window.always-on-top` 由 winit 后端透传成 `_NET_WM_STATE_ABOVE`;两个窗口共享同一份 `AppState`,由主窗口的 200ms tick 在迷你窗可见时把标题、封面、进度同步过去 —— 不开独立线程,避免两个 UI 线程抢状态。
+
+- Slint:声明式 + 原生自绘、单文件 `.slint` 描述、可编译进二进制、体积小、启动快,最贴合"自己画控件"的需求。
+- Tauri 视觉自由度最高,但 Qt 级自绘动画在 Web 里要重做,且要背一个 WebView 运行时。
+- egui 是即时模式,做不出这种"桌面感"和精细布局。
+
+### 3.4 存储:SQLite(WAL)+ 增量扫描
+
+原版曲库只在内存里,重启必须重扫。Rust 版:
+
+- `path` 唯一键,`(mtime, size)` 变化才重读标签 → 二次启动几乎零成本。
+- `PRAGMA journal_mode=WAL`,扫描走单事务批量提交,几千首秒级完成。
+- 索引 `artist` / `album`,为将来下推 SQL 检索留好路。
+
+### 3.5 检索:先用内存筛选,SQL 下推留作优化
+
+`Query` 是条件列表 + AND/OR,与 UI 的下拉框一一对应。当前实现先 `all()` 再内存过滤 —— 万首以内无感,超过后再把条件编译成 SQL `WHERE`,不影响调用方。
+
+### 3.6 歌词 provider 不进 core
+
+`lyrics.rs` 只做 LRC 解析、"当前时刻该显示哪一句"以及给 UI 的滚动窗口(`Lyrics::window`)。抓取需要网络、超时、缓存、版权边界,放进 `mu-core` 会污染领域模型,因此独立成 `mu-lyrics` crate,链式 provider:
+
+| provider | 来源 | 说明 |
+|---|---|---|
+| `SidecarProvider` | 同目录同名 `.lrc`(大小写都认) | 优先级最高,用户自己放的词永远优先 |
+| `EmbeddedProvider` | 标签内嵌(lofty `ItemKey::Lyrics`) | mp3 的 USLT / flac 的 LYRICS 等 |
+| `LrclibLyricsProvider` | [LRCLib](https://lrclib.net) 公共接口 | `/api/get` 多次尝试 → `/api/search` 打分兜底 |
+
+LRCLib 客户端移植了自有插件 `lrclib-lyrics` 的取词策略并做了取舍:
+
+- **缓存按 `(艺人, 标题, 专辑, 时长)` 落盘**(`~/.cache/mu/lyrics/<fnv>.json`),默认 168 小时;命中失败也缓存,网络/TLS 错误不缓存(下次播放会重试)。
+- **打分而不是取第一条**:标题 45 / 艺人 25 / 专辑 8 / 时长 12 / 同步轴 10,低于 45 分宁可不显示 —— 唱错词比没歌词更糟。
+- **纯文本也会铺时间轴**:`plainLyrics` 按整首时长均分,避免整段歌词全挤在 0 秒。
+- **回写 `.lrc`**:在线命中且是同步歌词时写一份到音频同目录(已存在则绝不覆盖),这样别的播放器也能看到。
+- **TLS 用系统根证书**(`rustls-native-certs`)而非内置 webpki 根:云环境/公司网关的中间证书只装在系统信任库里,内置根会报 `UnknownIssuer`。
+
+### 3.7 封面与"谁负责解码图片"
+
+`artwork.rs` 只做三件事:找图(内嵌优先 `CoverFront`,其次同目录 `cover/folder/front/album.*`)、按魔数猜扩展名、把字节写到缓存目录。**它不解析图片** —— Slint 的 `Image` 自己会解码,多引一个图像库只会让编译时间和二进制膨胀。
+
+缓存键是 `(路径, mtime, 大小)` 的 FNV-1a,而不是文件路径本身:同一路径换了封面能自动失效,也不需要维护"清理缓存"的逻辑。UI 只拿到一个磁盘路径,`Image::load_from_path` 之后跟内存里的 `Image` 没区别。
+
+### 3.8 线程模型补充
+
+线程模型上,取词一律在后台线程做(可能要走网络,`/api/get` 超时 8 秒),结果经 mpsc 回到 UI 定时器;只有"曲目还对得上"的结果才被采纳。
+
+### 3.9 配色方案:四色进,二十色出
+
+15 套配色每套只给四个原色(主色 / 背景 / 文字 / 点缀),而界面要用到 `surface`、`border`、`text_muted`、`track`、`scrim` 等二十来个色阶。**派生只在 Rust 侧做**(`mu-ui/src/theme.rs`):Slint 里只有一个 `export global Theme` 声明这些色值,不做任何亮度判断 —— 两边各算一套的话,同一个"次要文字"在两个地方会算出不同的灰度。
+
+派生规则很简单:先按背景亮度判定深浅(`luminance(bg) < 0.35`),深底所有层级"往白里混"提亮、浅底反过来"往黑里压"降暗;`border`/`text_muted`/`text_faint` 在浅底上压得更狠(次要文字要守住 3:1);`on_primary` 按主色亮度自动选黑字或白字(酸绿、薄荷这类高明度主色给白字会糊)。单测直接断言 15 套的正文 ≥4.5:1、主色上的文字 ≥3:1、次要文字 ≥3:1。
+
+两个坑值得记下来:
+
+1. **Slint 的 global 是按窗口实例存的**,不是进程单例。主窗口和迷你播放器各有一份 `Theme`,Rust 必须两个 `global::<Theme>()` 都写,否则会出现"主界面换了色、小窗还是旧配色"。
+2. 早期把 `mini.slint` 单独编译(两次 `slint_build::compile`),`import { Theme } from "app.slint"` 在迷你窗那一侧会被**在编译期折叠成常量**,生成的 `mini.rs` 里连 `Theme` 字样都没有,导致小窗永远停在默认色。现在两个窗口写在同一个 `app.slint` 里、只编译一次,global 才真正共享。
+
+持久化只存一个名字:`%APPDATA%\mu\theme.txt`(其它平台 `$XDG_CONFIG_HOME/mu` 或 `~/.config/mu`),启动时按名字查表,查不到就回落到默认的「午夜紫灰」。
+
+### 3.10 图标:IconPark + 按主题烘两套颜色
+
+界面里原来用字符当图标(⏮ ▶ ⏸ ⏭ ⤢ 🔊),字体一换就变成彩色 emoji 或方块,而且大小对不齐。现在统一换成 [IconPark](https://github.com/bytedance/iconpark)(Apache-2.0)的 16 个线性图标,放在 `crates/mu-ui/ui/icons/`。
+
+关键约束:**Slint 的 `Image` 没有 tint/colorize**,图标颜色只能在 SVG 文件里定死。于是每个图标烘两个变体:
+
+| 文件 | 颜色 | 用在哪 |
+| --- | --- | --- |
+| `<name>-w.svg` | `#E3E8F2` 近白 | 深色主题下的所有图标 |
+| `<name>-d.svg` | `#1F2A37` 深灰 | 浅色主题下的所有图标 |
+
+主色按钮上的图标(播放键、工具栏四个按钮)不能只看主题深浅 —— 薄荷青、酸绿这类高明度主色上必须用深色图标。所以 `theme.rs` 的 `resolve()` 在算 `on_primary` 的同时多下发一个布尔 `on_primary_dark`,Slint 侧据此挑深/浅那套;单测 `icon_choice_matches_on_primary` 断言两者严格一致(薄荷青必须为 `true`)。
+
+Slint 侧只有一个 `export global Icons`(两套 image 数组 + 16 个下标常量)和 `component Icon`(按 `Theme.dark` / `on_primary_dark` 选 source),用起来就是 `Icon { icon-id: Icons.play; size: 14px; }`。
+
+### 3.7 砍掉音乐商店
+
+原版 `knmusicstoreneteasebackend` 依赖 2018 年前的网易接口,已不可用。重写版不复活它。
+
+---
+
+## 4. 线程与事件模型
+
+```
+┌─────────────── Slint 事件循环(主线程) ───────────────┐
+│  AppState { lib, all, view, queue, engine, scan_rx }  │
+│  每 200ms:tick 定时器                                  │
+│    1) 从 mpsc 收扫描结果 → 重载列表                    │
+│    2) engine.position() → 刷新进度条                   │
+│    3) engine.is_finished() → queue.advance() → 载下一首 │
+└───────────────────────────────────────────────────────┘
+             ▲ mpsc              │ spawn
+             │                   ▼
+┌────────────── 扫描线程 ──────────────┐
+│  自己的 Library 连接(rusqlite 连接   │
+│  是 Send 但不 Send+Sync,按线程隔离)   │
+└──────────────────────────────────────┘
+```
+
+关键点:`AppState` 含非 Send 的播放引擎,所以**不跨线程传递**;扫描线程只回传 `Result<ScanReport, String>`。这比 `Arc<Mutex<_>>` 更简单,也避免了在事件循环里做文件 IO。
+
+---
+
+## 5. 数据模型
+
+```sql
+CREATE TABLE tracks (
+    id INTEGER PRIMARY KEY,
+    path TEXT NOT NULL UNIQUE,      -- 增量扫描的唯一键
+    title, artist, album, album_artist, genre TEXT NOT NULL,
+    year, track_no, disc_no INTEGER,
+    duration_ms INTEGER NOT NULL,
+    bitrate_kbps, sample_rate, channels INTEGER,
+    format TEXT NOT NULL,           -- 容器名,如 MP3 / FLAC
+    size_bytes INTEGER NOT NULL,
+    mtime INTEGER NOT NULL
+);
+```
+
+`Track` 把原版拆开的"标签对象 + 文件属性对象"合并成一个结构,UI 与检索层只面对它。
+
+---
+
+## 6. 分期计划
+
+| 阶段 | 交付 | 状态 |
+|---|---|---|
+| M0 | 工程骨架、领域模型、索引(含扫描进度回调)、检索、队列、LRC、列表解析(含 iTunes XML / ttpl) | ✅ 完成,39 个单测 |
+| M1 | Slint 主界面:曲目表、搜索、播放条、进度、音量 | ✅ 本次完成 |
+| M2 | ~~ffmpeg 外部解码~~ ✅;~~扫描进度~~ ✅(状态栏实时条数 + 文件名);libmpv 后端(gapless/EQ/无损 seek);扫描失败列表 UI | 部分完成 |
+| M3 | ~~歌词面板 + `mu-lyrics` provider(本地/内嵌/LRCLib)~~ ✅;~~专辑封面 + 详情面板~~ ✅;~~标签写入(编辑面板 + CLI)~~ ✅;~~迷你播放器(置顶小窗)~~ ✅;~~播放列表页(导入/导出/m3u8)~~ ✅ | ✅ 完成 |
+| M4 | 插件 ABI:wasmtime + WIT;第三方后端/标签插件 | 待做 |
+| M5 | 打包:Windows/msi、macOS/dmg、Linux/AppImage;i18n | 待做 |
+
+---
+
+## 7. 与原版的能力缺口(明确列出,避免误解)
+
+- 格式覆盖:原生路径覆盖 mp3/flac/ogg/opus/wav/m4a/aac/alac/aiff;**ape、wma、wv、tak、dsd、mpc、dts、ac3 走 ffmpeg 进程**,已实测可播(代价是不能原地 seek、无 gapless)。系统里没有 ffmpeg 时这些格式会明确报错,而不是静默失败。
+- 标签写入:支持 ID3v2 / Vorbis Comments / MP4 ilst / APEv2,策略是「读整块标签 → 改字段 → 整体写回」,原有封面、歌词、自定义帧保留;写入后回读并同步数据库。ID3v1 不单独写(只在缺失标签区时新建主标签),没有标签区的容器(Mp4/Asf 等)按 lofty 默认行为建标签。
+- 无标签容器的入库:lofty 读不出(WMA/ASF 等)时用 ffprobe 兜底拿时长/码率,文件名当标题 —— 不让"标签不支持"变成"整首歌消失"。
+- 列表格式:m3u/m3u8、xspf、wpl、iTunes XML(`file://` → 路径、`%XX` 解码)、ttpl(`<Song><FileName>`)都能解析;写入只做了 m3u8 导出(导出即写 `#EXTINF` + 绝对路径)。
+- 播放列表与曲库的关系:导入时按路径查库命中就用库里那条,没命中但文件存在就现场读标签并**不入库**(只活在该列表里),文件不存在则留占位行。
+- 音乐商店:不实现。
+- 多语言:i18n 未接入。
+- 许可证:GPL-2.0-or-later,与原版一致,分发时必须保持开源。
+
+---
+
+## 8. 构建与验证
+
+```bash
+cargo build --workspace          # 构建
+cargo test -p mu-core            # 27 个领域单测
+cargo test -p mu-lyrics          # 11 个取词/缓存单测
+cargo test                       # 合计 43 个
+cargo run -p mu-ui -- --cli --scan ./samples --db /tmp/mu.db   # 无头验证索引链路
+cargo run -p mu-ui               # 图形界面
+```
+
+无显示环境(云主机)可用 `xvfb-run -a ./target/debug/mu` 启动并截图。

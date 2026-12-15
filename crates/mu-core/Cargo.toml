@@ -1,0 +1,15 @@
+[package]
+name = "mu-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "μ (Mu) 的音乐库领域模型:标签读写、扫描索引、查询、播放列表与歌词"
+
+[dependencies]
+serde.workspace = true
+thiserror.workspace = true
+
+lofty = "0.22"
+rusqlite = { version = "0.32", features = ["bundled"] }
+walkdir = "2"
+roxmltree = "0.20"

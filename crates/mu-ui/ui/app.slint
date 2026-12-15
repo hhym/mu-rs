@@ -1,0 +1,1248 @@
+import { ScrollView } from "std-widgets.slint";
+
+// μ · Mu —— Slint 主界面
+// 布局与原版一致:顶部工具栏 + 左侧分栏 + 中间曲目表 + 底部播放条。
+// 控件全部自绘(不用 std-widgets 的主题),因为 Mu 的观感就是自绘的暗色界面。
+
+export struct ThemeItem {
+    index: int,
+    name: string,
+    group: string,
+    primary: color,
+    bg: color,
+    text: color,
+    accent: color,
+    dark: bool,
+    active: bool,
+}
+
+export struct TrackRow {
+    idx: int,
+    title: string,
+    subtitle: string,
+    duration: string,
+    playing: bool,
+}
+
+// ── 主题 ───────────────────────────────────────────────────
+// 15 套配色只给四个原色(主色/背景/文字/点缀),其余全部在这里派生。
+// 派生在 Rust 侧算好写进来,Slint 只负责配色,不做亮度判断 —— 免得两边各算一套。
+export global Theme {
+    in-out property <color> bg: #14151a;
+    in-out property <color> surface: #16181f;
+    in-out property <color> surface_alt: #1a1c24;
+    in-out property <color> surface_deep: #101117;
+    in-out property <color> surface_raise: #2b2f3d;
+    in-out property <color> row_hover: #1c1f28;
+    in-out property <color> selection: #262a3a;
+    in-out property <color> border: #2f3341;
+    in-out property <color> border_strong: #2f3444;
+    in-out property <color> input_bg: #23262f;
+    in-out property <color> text: #dfe4ee;
+    in-out property <color> text_muted: #9aa2b5;
+    in-out property <color> text_faint: #6e7689;
+    in-out property <color> primary: #8f7bff;
+    in-out property <color> primary_hover: #a698ff;
+    in-out property <color> on_primary: #ffffff;
+    in-out property <color> accent: #ffb84c;
+    in-out property <color> danger: #ff8b8b;
+    in-out property <color> track: #2f3341;
+    in-out property <color> scrim: #000000b4;
+    in-out property <bool> dark: true;
+    // 主色上的前景是不是深色(Rust 按对比度算出来的)。图标不能像文字那样染色,
+    // 只能靠这个布尔去挑"深色图标"还是"浅色图标"。
+    in-out property <bool> on_primary_dark: false;
+}
+
+// ── 图标 ───────────────────────────────────────────────────
+// 来源 IconPark(Apache-2.0),取 16 个,每个烘两套颜色:
+//   *-w.svg 近白,深色主题用;  *-d.svg 深灰,浅色主题用。
+// Slint 的 Image 没有 tint,颜色只能在 SVG 里定死,所以只能按主题出变体。
+export global Icons {
+    out property <[image]> on_dark_theme: [
+        @image-url("icons/play-w.svg"),
+        @image-url("icons/pause-w.svg"),
+        @image-url("icons/prev-w.svg"),
+        @image-url("icons/next-w.svg"),
+        @image-url("icons/volume-w.svg"),
+        @image-url("icons/mute-w.svg"),
+        @image-url("icons/scan-w.svg"),
+        @image-url("icons/mini-w.svg"),
+        @image-url("icons/edit-w.svg"),
+        @image-url("icons/theme-w.svg"),
+        @image-url("icons/search-w.svg"),
+        @image-url("icons/library-w.svg"),
+        @image-url("icons/nowplaying-w.svg"),
+        @image-url("icons/playlist-w.svg"),
+        @image-url("icons/list-w.svg"),
+        @image-url("icons/restore-w.svg"),
+    ];
+    out property <[image]> on_light_theme: [
+        @image-url("icons/play-d.svg"),
+        @image-url("icons/pause-d.svg"),
+        @image-url("icons/prev-d.svg"),
+        @image-url("icons/next-d.svg"),
+        @image-url("icons/volume-d.svg"),
+        @image-url("icons/mute-d.svg"),
+        @image-url("icons/scan-d.svg"),
+        @image-url("icons/mini-d.svg"),
+        @image-url("icons/edit-d.svg"),
+        @image-url("icons/theme-d.svg"),
+        @image-url("icons/search-d.svg"),
+        @image-url("icons/library-d.svg"),
+        @image-url("icons/nowplaying-d.svg"),
+        @image-url("icons/playlist-d.svg"),
+        @image-url("icons/list-d.svg"),
+        @image-url("icons/restore-d.svg"),
+    ];
+
+    out property <int> play: 0;
+    out property <int> pause: 1;
+    out property <int> prev: 2;
+    out property <int> next: 3;
+    out property <int> volume: 4;
+    out property <int> mute: 5;
+    out property <int> scan: 6;
+    out property <int> mini: 7;
+    out property <int> edit: 8;
+    out property <int> theme: 9;
+    out property <int> search: 10;
+    out property <int> library: 11;
+    out property <int> nowplaying: 12;
+    out property <int> queue: 13;
+    out property <int> playlist: 14;
+    out property <int> restore: 15;
+}
+
+// 一个图标:按当前主题(以及在不在主色底上)选对应的那套颜色。
+component Icon inherits Image {
+    in property <int> icon-id: 0;
+    in property <length> size: 16px;
+    in property <bool> on-primary: false;
+
+    width: root.size;
+    height: root.size;
+    image-fit: contain;
+    source: root.on-primary
+        ? (Theme.on_primary_dark ? Icons.on_light_theme[root.icon-id] : Icons.on_dark_theme[root.icon-id])
+        : (Theme.dark ? Icons.on_dark_theme[root.icon-id] : Icons.on_light_theme[root.icon-id]);
+}
+
+// ── 通用控件 ───────────────────────────────────────────────
+
+component MuInput inherits Rectangle {
+    in-out property <string> text: "";
+    in property <string> placeholder: "";
+    in property <bool> has-icon: false;
+    in property <int> icon-id: 0;
+    callback edited(string);
+    callback accepted(string);
+
+    height: 32px;
+    border-radius: 6px;
+    background: Theme.input_bg;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.primary : Theme.border;
+
+    Icon {
+        visible: root.has-icon;
+        icon-id: root.icon-id;
+        size: 14px;
+        x: 10px;
+        y: (root.height - 14px) / 2;
+    }
+
+    input := TextInput {
+        x: root.has-icon ? 32px : 10px;
+        width: parent.width - (root.has-icon ? 42px : 20px);
+        height: parent.height;
+        color: Theme.text;
+        font-size: 13px;
+        single-line: true;
+        vertical-alignment: center;
+        text <=> root.text;
+        edited => { root.edited(root.text); }
+        accepted => { root.accepted(root.text); }
+    }
+
+    Text {
+        x: root.has-icon ? 34px : 12px;
+        visible: root.text == "";
+        text: root.placeholder;
+        color: Theme.text_faint;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+}
+
+component MuButton inherits Rectangle {
+    in property <string> text;
+    in property <bool> has-icon: false;
+    // 纯图标模式:不显示文字,按钮缩成方形,图标放大一号。
+    in property <bool> icon-only: false;
+    in property <int> icon-id: 0;
+    callback clicked();
+
+    width: root.icon-only ? 40px : 66px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.primary_hover : Theme.primary;
+
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+
+        if root.has-icon : Icon {
+            icon-id: root.icon-id;
+            size: root.icon-only ? 17px : 14px;
+            on-primary: true;
+            vertical-alignment: center;
+        }
+
+        if !root.icon-only : Text {
+            text: root.text;
+            color: Theme.on_primary;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component MuGhostButton inherits Rectangle {
+    in property <string> text;
+    callback clicked();
+
+    width: 66px;
+    height: 32px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.row_hover : Theme.surface_alt;
+    border-width: 1px;
+    border-color: Theme.border;
+
+    Text {
+        text: root.text;
+        color: Theme.text_muted;
+        font-size: 13px;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component MuSlider inherits Rectangle {
+    in property <float> value: 0.0;
+    callback changed(float);
+
+    height: 18px;
+    background: transparent;
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        width: parent.width;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.border;
+    }
+
+    Rectangle {
+        y: (parent.height - 4px) / 2;
+        width: parent.width * root.value;
+        height: 4px;
+        border-radius: 2px;
+        background: Theme.primary;
+    }
+
+    Rectangle {
+        x: (parent.width - 12px) * root.value;
+        y: (parent.height - 12px) / 2;
+        width: 12px;
+        height: 12px;
+        border-radius: 6px;
+        background: ta.has-hover || ta.pressed ? #ffffff : Theme.text_muted;
+    }
+
+    ta := TouchArea {
+        moved => {
+            if (root.width > 0px) {
+                root.changed(max(0.0, min(1.0, ta.mouse-x / root.width)));
+            }
+        }
+    }
+}
+
+component SidebarItem inherits Rectangle {
+    in property <string> label;
+    in property <bool> active: false;
+    in property <bool> has-icon: false;
+    in property <int> icon-id: 0;
+    callback clicked();
+
+    height: 36px;
+    border-radius: 6px;
+    background: active ? Theme.surface_raise : (ta.has-hover ? Theme.row_hover : transparent);
+
+    Icon {
+        visible: root.has-icon;
+        icon-id: root.icon-id;
+        size: 15px;
+        x: 12px;
+        y: (root.height - 15px) / 2;
+    }
+
+    Text {
+        x: root.has-icon ? 36px : 12px;
+        vertical-alignment: center;
+        text: root.label;
+        color: root.active ? Theme.text : Theme.text_muted;
+        font-size: 13px;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+component TransportButton inherits Rectangle {
+    in property <int> icon-id;
+    in property <bool> primary: false;
+    callback clicked();
+
+    width: primary ? 38px : 34px;
+    height: primary ? 38px : 34px;
+    border-radius: self.width / 2;
+    background: ta.has-hover ? (primary ? Theme.primary_hover : Theme.surface_raise) : (primary ? Theme.primary : transparent);
+
+    Icon {
+        icon-id: root.icon-id;
+        size: primary ? 16px : 14px;
+        on-primary: root.primary;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+// 一套配色的小卡片:四个原色块 + 名称 + 所属分组。
+// 一行一套:四个色块 + 名称 + 分组 + 是否当前。
+// 不用三列网格 —— 分组不整除时会留空格,而且卡片宽度会被内容撑得参差不齐。
+component ThemeCard inherits Rectangle {
+    in property <ThemeItem> item;
+    callback picked();
+
+    height: 44px;
+    border-radius: 8px;
+    background: ta.has-hover ? Theme.row_hover : Theme.surface_alt;
+    border-width: item.active ? 2px : 1px;
+    border-color: item.active ? Theme.primary : Theme.border;
+
+    HorizontalLayout {
+        padding: 9px;
+        spacing: 8px;
+
+        Rectangle { width: 24px; height: 12px; border-radius: 3px; background: item.primary; }
+        Rectangle { width: 24px; height: 12px; border-radius: 3px; background: item.bg; border-width: 1px; border-color: Theme.border; }
+        Rectangle { width: 24px; height: 12px; border-radius: 3px; background: item.text; }
+        Rectangle { width: 24px; height: 12px; border-radius: 3px; background: item.accent; }
+
+        Text {
+            text: item.name;
+            color: Theme.text;
+            font-size: 12px;
+            width: 96px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        Text {
+            text: item.group;
+            color: Theme.text_faint;
+            font-size: 10px;
+            vertical-alignment: center;
+        }
+        Text {
+            text: item.active ? "✓" : "";
+            color: Theme.primary;
+            font-size: 12px;
+            vertical-alignment: center;
+            width: 14px;
+            horizontal-alignment: center;
+        }
+    }
+
+    ta := TouchArea {
+        clicked => { root.picked(); }
+    }
+}
+
+// ── 主窗口 ─────────────────────────────────────────────────
+
+// 歌词面板里的一行;active 表示当前唱到的一句。
+export struct LyricLine {
+    text: string,
+    active: bool,
+}
+
+export component MainWindow inherits Window {
+    title: "μ · Mu";
+    width: 1080px;
+    height: 700px;
+    background: Theme.bg;
+
+    in property <[TrackRow]> tracks;
+    in property <[LyricLine]> lyric-lines;
+    in property <string> lyric-source: "";
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <bool> playing: false;
+    in property <float> progress: 0.0;
+    in property <string> now-title: "未在播放";
+    in property <string> now-subtitle: "";
+    in property <string> position-text: "0:00";
+    in property <string> duration-text: "0:00";
+    in-out property <string> status-text: "就绪";
+    in-out property <string> scan-path: "";
+    in-out property <string> search-text: "";
+    in property <float> volume: 0.8;
+    in-out property <string> page: "曲库";
+
+    callback scan(string);
+    callback search(string);
+    callback play-index(int);
+    callback toggle-play();
+    callback next-track();
+    callback prev-track();
+    callback seek(float);
+    callback set-volume(float);
+    callback open-mini();
+    callback open-editor();
+    callback goto(string);
+    callback open-theme();
+    callback close-theme();
+    callback apply-theme(int);
+
+    // ── 配色方案面板 ───────────────────────────────────────
+    in-out property <[ThemeItem]> themes;
+    in-out property <bool> theme-open: false;
+    in-out property <string> theme-name: "";
+    callback load-playlist(string);
+    callback export-playlist(string);
+    callback close-editor();
+    callback save-editor(string, string, string, string, string, string);
+
+    // ── 标签编辑(覆盖在主窗口上的模态层)──────────────────
+    in-out property <bool> editor-open: false;
+    in-out property <string> editor-file: "";
+    in-out property <string> edit-title: "";
+    in-out property <string> edit-artist: "";
+    in-out property <string> edit-album: "";
+    in-out property <string> edit-year: "";
+    in-out property <string> edit-genre: "";
+    in-out property <string> edit-track: "";
+    in-out property <string> editor-note: "";
+    // ── 播放列表页 ─────────────────────────────────────────
+    in-out property <string> playlist-path: "";
+    in property <string> playlist-note: "";
+
+    // 外层 Rectangle 只当容器用:模态层必须绝对定位在它上面,不能挤进布局。
+    Rectangle {
+        VerticalLayout {
+        spacing: 0px;
+
+        // ── 顶部工具栏 ──────────────────────────────────────
+        Rectangle {
+            height: 56px;
+            background: Theme.surface_alt;
+
+            HorizontalLayout {
+                padding-left: 16px;
+                padding-right: 16px;
+                spacing: 10px;
+
+                Text {
+                    text: "μ";
+                    color: Theme.primary;
+                    font-size: 24px;
+                    vertical-alignment: center;
+                    width: 24px;
+                }
+
+                MuInput {
+                    has-icon: true;
+                    icon-id: Icons.search;
+                    placeholder: "搜索 标题 / 艺人 / 专辑";
+                    text <=> root.search-text;
+                    edited(t) => { root.search(t); }
+                }
+
+                MuInput {
+                    width: 300px;
+                    placeholder: "音乐目录,例如 /home/me/Music";
+                    text <=> root.scan-path;
+                    accepted(t) => { root.scan(t); }
+                }
+
+                MuButton {
+                    width: 76px;
+                    has-icon: true;
+                    icon-id: Icons.scan;
+                    text: "扫描";
+                    clicked => { root.scan(root.scan-path); }
+                }
+
+                MuButton {
+                    width: 76px;
+                    has-icon: true;
+                    icon-id: Icons.mini;
+                    text: "迷你";
+                    clicked => { root.open-mini(); }
+                }
+
+                MuButton {
+                    width: 76px;
+                    has-icon: true;
+                    icon-id: Icons.edit;
+                    text: "编辑";
+                    clicked => { root.open-editor(); }
+                }
+
+                MuButton {
+                    width: 76px;
+                    has-icon: true;
+                    icon-id: Icons.theme;
+                    text: "配色";
+                    clicked => { root.open-theme(); }
+                }
+            }
+        }
+
+        // ── 主体 ───────────────────────────────────────────
+        HorizontalLayout {
+            spacing: 0px;
+
+            // 侧栏
+            Rectangle {
+                width: 190px;
+                background: Theme.surface_deep;
+
+                VerticalLayout {
+                    padding: 12px;
+                    spacing: 2px;
+
+                    Text {
+                        text: "曲库";
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        height: 24px;
+                        vertical-alignment: center;
+                    }
+                    SidebarItem {
+                        label: "全部曲目";
+                        has-icon: true;
+                        icon-id: Icons.library;
+                        active: root.page == "曲库";
+                        clicked => { root.goto("曲库"); }
+                    }
+                    SidebarItem {
+                        label: "正在播放";
+                        has-icon: true;
+                        icon-id: Icons.nowplaying;
+                        active: root.page == "正在播放";
+                        clicked => { root.goto("正在播放"); }
+                    }
+                    Text {
+                        text: "列表";
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        height: 24px;
+                        vertical-alignment: center;
+                    }
+                    SidebarItem {
+                        label: "播放队列";
+                        has-icon: true;
+                        icon-id: Icons.queue;
+                        active: root.page == "队列";
+                        clicked => { root.goto("队列"); }
+                    }
+                    SidebarItem {
+                        label: "播放列表";
+                        has-icon: true;
+                        icon-id: Icons.playlist;
+                        active: root.page == "播放列表";
+                        clicked => { root.goto("播放列表"); }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    Text {
+                        text: root.status-text;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+                }
+            }
+
+            // 曲目表
+            Rectangle {
+                background: Theme.surface;
+
+                VerticalLayout {
+                    spacing: 0px;
+
+                    // 播放列表页的导入/导出条,其它页不占高度。
+                    Rectangle {
+                        height: root.page == "播放列表" ? 46px : 0px;
+                        clip: true;
+                        background: Theme.surface_alt;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 18px;
+                            spacing: 10px;
+
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                MuInput {
+                                    placeholder: "播放列表文件:m3u / m3u8 / xspf / wpl / xml / ttpl";
+                                    text <=> root.playlist-path;
+                                }
+                            }
+                            MuButton {
+                                width: 72px;
+                                text: "导入";
+                                clicked => { root.load-playlist(root.playlist-path); }
+                            }
+                            MuButton {
+                                width: 96px;
+                                text: "导出 m3u8";
+                                clicked => { root.export-playlist(root.playlist-path); }
+                            }
+                        }
+                    }
+
+                    // 页标题 + 统计(播放列表/队列页才有信息量)
+                    Rectangle {
+                        visible: root.playlist-note != "";
+                        height: 26px;
+                        background: Theme.surface;
+
+                        Text {
+                            x: 16px;
+                            vertical-alignment: center;
+                            text: root.playlist-note;
+                            color: Theme.text_faint;
+                            font-size: 11px;
+                        }
+                    }
+
+                    Rectangle {
+                        height: 34px;
+                        background: Theme.surface_alt;
+
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 18px;
+                            spacing: 12px;
+
+                            Text {
+                                text: "#";
+                                color: Theme.text_faint;
+                                font-size: 11px;
+                                width: 28px;
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                text: "标题";
+                                color: Theme.text_faint;
+                                font-size: 11px;
+                                vertical-alignment: center;
+                                horizontal-stretch: 1;
+                            }
+                            Text {
+                                text: "时长";
+                                color: Theme.text_faint;
+                                font-size: 11px;
+                                width: 56px;
+                                horizontal-alignment: right;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+
+                    ScrollView {
+                        VerticalLayout {
+                            for row in root.tracks : Rectangle {
+                                height: 46px;
+                                background: row.playing ? Theme.selection : (ta.has-hover ? Theme.row_hover : transparent);
+
+                                HorizontalLayout {
+                                    padding-left: 16px;
+                                    padding-right: 18px;
+                                    spacing: 12px;
+
+                                    Text {
+                                        text: "\{row.idx + 1}";
+                                        color: row.playing ? Theme.primary : Theme.text_faint;
+                                        font-size: 11px;
+                                        width: 28px;
+                                        vertical-alignment: center;
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 1px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: row.title;
+                                            color: row.playing ? Theme.primary : Theme.text;
+                                            font-size: 13px;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: row.subtitle;
+                                            color: Theme.text_faint;
+                                            font-size: 11px;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Text {
+                                        text: row.duration;
+                                        color: Theme.text_faint;
+                                        font-size: 11px;
+                                        width: 56px;
+                                        horizontal-alignment: right;
+                                        vertical-alignment: center;
+                                    }
+                                }
+
+                                ta := TouchArea {
+                                    clicked => { root.play-index(row.idx); }
+                                }
+                            }
+
+                            Rectangle {
+                                visible: root.tracks.length == 0;
+                                height: 140px;
+
+                                Text {
+                                    text: root.page == "曲库"
+                                        ? "曲库为空 —— 在上方输入音乐目录后点“扫描”"
+                                        : (root.page == "播放列表"
+                                            ? "填一个播放列表文件路径,点“导入” —— 支持 m3u/m3u8/xspf/wpl/iTunes xml/ttpl"
+                                            : "队列是空的,从曲库里点一首开始播");
+                                    color: Theme.text_faint;
+                                    font-size: 12px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 详情/歌词面板:封面或歌词都没有时宽度收成 0,不占位。
+            Rectangle {
+                width: (root.has-cover || root.lyric-lines.length > 0) ? 330px : 0px;
+                clip: true;
+                background: Theme.surface;
+
+                VerticalLayout {
+                    padding: 18px;
+                    spacing: 4px;
+
+                    Rectangle {
+                        height: 180px;
+                        border-radius: 12px;
+                        clip: true;
+                        background: Theme.surface_alt;
+
+                        Image {
+                            visible: root.has-cover;
+                            source: root.cover;
+                            width: 100%;
+                            height: 100%;
+                            image-fit: ImageFit.cover;
+                        }
+
+                        Text {
+                            visible: !root.has-cover;
+                            text: "μ";
+                            color: Theme.border_strong;
+                            font-size: 42px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                    }
+
+                    Rectangle { height: 12px; }
+
+                    Text {
+                        text: "歌词";
+                        color: Theme.text;
+                        font-size: 13px;
+                    }
+                    Text {
+                        text: root.lyric-source;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+
+                    Rectangle { height: 12px; }
+                    Rectangle { vertical-stretch: 1; }
+
+                    VerticalLayout {
+                        spacing: 12px;
+
+                        for line in root.lyric-lines : Text {
+                            text: line.text;
+                            color: line.active ? Theme.primary : Theme.text_faint;
+                            font-size: line.active ? 15px : 13px;
+                            horizontal-alignment: center;
+                            wrap: word-wrap;
+                        }
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+
+        // ── 播放条 ─────────────────────────────────────────
+        Rectangle {
+            height: 84px;
+            background: Theme.surface_alt;
+            border-width: 1px;
+            border-color: Theme.surface_alt;
+
+            HorizontalLayout {
+                padding: 14px;
+                spacing: 12px;
+
+                Rectangle {
+                    width: 52px;
+                    height: 52px;
+                    border-radius: 8px;
+                    clip: true;
+                    background: Theme.surface_alt;
+
+                    Image {
+                        visible: root.has-cover;
+                        source: root.cover;
+                        width: 100%;
+                        height: 100%;
+                        image-fit: ImageFit.cover;
+                    }
+
+                    Text {
+                        visible: !root.has-cover;
+                        text: "μ";
+                        color: Theme.text_faint;
+                        font-size: 20px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+
+                VerticalLayout {
+                    width: 200px;
+                    spacing: 1px;
+                    alignment: center;
+
+                    Text {
+                        text: root.now-title;
+                        color: Theme.text;
+                        font-size: 13px;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.now-subtitle;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    horizontal-stretch: 1;
+
+                    Text {
+                        text: root.position-text;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        width: 42px;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+
+                    MuSlider {
+                        value: root.progress;
+                        horizontal-stretch: 1;
+                        changed(v) => { root.seek(v); }
+                    }
+
+                    Text {
+                        text: root.duration-text;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        width: 42px;
+                        vertical-alignment: center;
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 4px;
+
+                    TransportButton { icon-id: Icons.prev; clicked => { root.prev-track(); } }
+                    TransportButton {
+                        icon-id: root.playing ? Icons.pause : Icons.play;
+                        primary: true;
+                        clicked => { root.toggle-play(); }
+                    }
+                    TransportButton { icon-id: Icons.next; clicked => { root.next-track(); } }
+
+                    Icon {
+                        icon-id: root.volume <= 0.01 ? Icons.mute : Icons.volume;
+                        size: 15px;
+                        vertical-alignment: center;
+                    }
+                    MuSlider {
+                        width: 84px;
+                        value: root.volume;
+                        changed(v) => { root.set-volume(v); }
+                    }
+                }
+            }
+        }
+        }
+
+        // ── 配色方案面板 ────────────────────────────────────
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            visible: root.theme-open;
+            background: Theme.scrim;
+
+            TouchArea {}
+
+            Rectangle {
+                width: 660px;
+                height: 600px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 12px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: Theme.border;
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 10px;
+
+                    HorizontalLayout {
+                        spacing: 10px;
+
+                        Text {
+                            text: "配色方案";
+                            color: Theme.text;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+                        Text {
+                            text: root.theme-name;
+                            color: Theme.text_faint;
+                            font-size: 11px;
+                            vertical-alignment: center;
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        MuGhostButton {
+                            text: "关闭";
+                            clicked => { root.close-theme(); }
+                        }
+                    }
+
+                    Text {
+                        text: "15 套配色,四色(主色 / 背景 / 文字 / 点缀)其余色阶自动派生;点一下立即生效,并记进配置文件,下次启动沿用。";
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        wrap: word-wrap;
+                    }
+
+                    ScrollView {
+                        VerticalLayout {
+                            spacing: 5px;
+                            width: parent.width - 24px;
+
+                            for item in root.themes : ThemeCard {
+                                item: item;
+                                picked => { root.apply-theme(item.index); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // ── 标签编辑面板(绝对定位的模态层)──────────────────
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: 100%;
+            height: 100%;
+            visible: root.editor-open;
+            background: Theme.scrim;
+
+            // 挡住底下的点击,避免误触到底层列表
+            TouchArea {}
+
+            Rectangle {
+                width: 460px;
+                height: 372px;
+                x: (parent.width - self.width) / 2;
+                y: (parent.height - self.height) / 2;
+                border-radius: 12px;
+                background: Theme.surface_alt;
+                border-width: 1px;
+                border-color: Theme.surface_raise;
+
+                VerticalLayout {
+                    padding: 22px;
+                    spacing: 10px;
+
+                    Text {
+                        text: "编辑标签";
+                        color: Theme.text;
+                        font-size: 15px;
+                    }
+                    Text {
+                        text: root.editor-file;
+                        color: Theme.text_faint;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+
+                    VerticalLayout {
+                        spacing: 8px;
+
+                        MuInput { placeholder: "标题"; text <=> root.edit-title; }
+                        MuInput { placeholder: "艺人"; text <=> root.edit-artist; }
+                        MuInput { placeholder: "专辑"; text <=> root.edit-album; }
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            MuInput { placeholder: "年份"; text <=> root.edit-year; horizontal-stretch: 1; }
+                            MuInput { placeholder: "音轨号"; text <=> root.edit-track; horizontal-stretch: 1; }
+                        }
+                        MuInput { placeholder: "流派"; text <=> root.edit-genre; }
+                    }
+
+                    Text {
+                        text: root.editor-note;
+                        color: root.editor-note.starts-with("✗") ? Theme.danger : Theme.text_faint;
+                        font-size: 11px;
+                        overflow: elide;
+                    }
+
+                    Rectangle { vertical-stretch: 1; }
+
+                    HorizontalLayout {
+                        spacing: 8px;
+
+                        // 用可伸缩占位把按钮顶到右边:比 alignment: end 更稳,
+                        // 之前用 alignment 时按钮画在这儿、点击区域却在别处。
+                        Rectangle { horizontal-stretch: 1; }
+
+                        MuGhostButton {
+                            text: "取消";
+                            clicked => { root.close-editor(); }
+                        }
+
+                        MuButton {
+                            text: "保存";
+                            clicked => {
+                                root.save-editor(root.edit-title, root.edit-artist, root.edit-album,
+                                                 root.edit-year, root.edit-genre, root.edit-track);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// μ 的迷你播放器:独立小窗、置顶,只留最必要的三件事 —— 封面、标题、播控。
+
+component MiniButton inherits Rectangle {
+    in property <int> icon-id;
+    in property <bool> primary: false;
+    callback clicked();
+
+    width: primary ? 30px : 26px;
+    height: primary ? 30px : 26px;
+    border-radius: self.width / 2;
+    background: ta.has-hover ? (primary ? Theme.primary_hover : Theme.surface_raise) : (primary ? Theme.primary : transparent);
+
+    Icon {
+        icon-id: root.icon-id;
+        size: primary ? 14px : 12px;
+        on-primary: root.primary;
+        x: (root.width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+    }
+
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component MiniWindow inherits Window {
+    title: "μ · 迷你播放器";
+    width: 372px;
+    height: 128px;
+    background: Theme.surface;
+    // 播放器的小窗应该一直浮在上面,否则点开浏览器就被盖住了。
+    always-on-top: true;
+
+    in property <image> cover;
+    in property <bool> has-cover: false;
+    in property <string> track-title: "未在播放";
+    in property <string> track-subtitle: "";
+    in property <bool> playing: false;
+    in property <float> progress: 0.0;
+    in property <string> position-text: "0:00";
+    in property <string> duration-text: "0:00";
+
+    callback toggle-play();
+    callback next-track();
+    callback prev-track();
+    callback restore();
+
+    Rectangle {
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+
+        HorizontalLayout {
+            padding: 12px;
+            spacing: 12px;
+
+            Rectangle {
+                width: 102px;
+                height: 102px;
+                border-radius: 10px;
+                clip: true;
+                background: Theme.surface_alt;
+
+                Image {
+                    visible: root.has-cover;
+                    source: root.cover;
+                    width: 100%;
+                    height: 100%;
+                    image-fit: ImageFit.cover;
+                }
+
+                Text {
+                    visible: !root.has-cover;
+                    text: "μ";
+                    color: Theme.text_faint;
+                    font-size: 34px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                spacing: 5px;
+                vertical-stretch: 1;
+
+                Text {
+                    text: root.track-title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.track-subtitle;
+                    color: Theme.text_faint;
+                    font-size: 11px;
+                    overflow: elide;
+                }
+
+                Rectangle {
+                    height: 3px;
+                    border-radius: 2px;
+                    background: Theme.track;
+
+                    Rectangle {
+                        width: root.progress * parent.width;
+                        height: 3px;
+                        border-radius: 2px;
+                        background: Theme.primary;
+                    }
+                }
+
+                Rectangle { vertical-stretch: 1; }
+
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+
+                    MiniButton { icon-id: Icons.prev; clicked => { root.prev-track(); } }
+                    MiniButton {
+                        icon-id: root.playing ? Icons.pause : Icons.play;
+                        primary: true;
+                        clicked => { root.toggle-play(); }
+                    }
+                    MiniButton { icon-id: Icons.next; clicked => { root.next-track(); } }
+
+                    Rectangle { horizontal-stretch: 1; }
+
+                    Text {
+                        text: root.position-text;
+                        color: Theme.text_faint;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "/";
+                        color: Theme.text_faint;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: root.duration-text;
+                        color: Theme.text_faint;
+                        font-size: 10px;
+                        vertical-alignment: center;
+                    }
+
+                    Rectangle { width: 8px; }
+
+                    MiniButton {
+                        icon-id: Icons.restore;
+                        clicked => { root.restore(); }
+                    }
+                }
+            }
+        }
+    }
+}

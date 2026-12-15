@@ -1,0 +1,13 @@
+[package]
+name = "mu-playback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "μ 的播放引擎抽象,默认 rodio 后端,可切换到 mpv/libmpv"
+
+[dependencies]
+mu-core = { path = "../mu-core" }
+anyhow.workspace = true
+tracing.workspace = true
+
+rodio = { version = "0.21", features = ["symphonia-all"] }

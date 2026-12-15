@@ -1,0 +1,10 @@
+# 构建产物
+target/
+dist/
+
+# 打包产物
+*.zip
+*.tar.gz
+
+# 测试用音频:由 scripts/gen-samples.sh 生成,且其中含版权音源,不随仓库分发
+samples/
