@@ -85,6 +85,6 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 
 ## 许可证
 
-GPL-2.0-or-later,与原版一致。原项目版权归 Kreogist Dev Team。
+GPL-2.0-or-later,与原版一致,全文见 [LICENSE](LICENSE)。原项目版权归 Kreogist Dev Team。
 
 界面图标取自 [IconPark](https://github.com/bytedance/iconpark)(Apache-2.0),只保留了 16 个并按主题重新上色。
