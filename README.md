@@ -9,6 +9,10 @@
 
 ![主界面 · 薄荷青浅色主题](docs/screenshots/main-mint.png)
 
+Windows 上是同一套布局与图标（深色主题，125% 缩放下 1096×739）：
+
+![Windows 主界面](docs/screenshots/win-dark.png)
+
 > 非官方重写,与 Kreogist Dev Team 无关;原项目版权仍归原作者,本仓库按 GPL-2.0-or-later 分发。
 
 ```
