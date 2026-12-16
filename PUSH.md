@@ -1,4 +1,17 @@
-# 怎么把这个仓库推到 GitHub
+# 仓库地址与协作方式
+
+- 远端：`https://github.com/hhym/mu-rs`（private，GPL-2.0-or-later）
+- 默认分支：`master`，本机 `mu-rs/` 已 track `origin/master`
+- 发布：`v0.1.0` 已挂两个 Linux 包
+
+日常提交：
+
+```sh
+git add -A && git commit -m "feat: ..." && git push
+```
+
+下面是别人拿到这个仓库 / 换机器时的做法。
+
 
 代码已经在本机初始化为一个正经的 git 仓库（`mu-rs/`，2 个提交，61 个文件，含 GPL-2.0 许可证），只差远端。
 
