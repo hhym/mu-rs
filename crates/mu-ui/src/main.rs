@@ -3,6 +3,10 @@
 //! 线程模型:UI 在 Slint 事件循环里跑;目录扫描放到独立线程,结果通过 mpsc
 //! 回传给事件循环里的定时器(避免把非 Send 的播放状态跨线程移动)。
 
+// 发布版是 GUI 程序,不弹控制台窗口;CLI 模式在运行时挂到父控制台,输出照旧可见。
+// 调试版保留控制台,方便看日志。
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 use mu_core::lyrics::{LyricWindow, Lyrics};
 use mu_core::tagging::{parse_edit, write_tags, TagEdit};
 use mu_core::{Library, Query, Queue, ScanReport, Track};
@@ -134,6 +138,16 @@ enum ScanMsg {
 }
 
 fn main() -> anyhow::Result<()> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let is_cli = args.iter().any(|a| a == "--cli");
+
+    // 发布版没有自带控制台:被 cmd / PowerShell 用 --cli 调用时挂到父控制台,
+    // 否则打印的内容会无处可去。双击启动(无父控制台)时 AttachConsole 失败并返回,
+    // 不影响后面的 GUI 流程。
+    if is_cli {
+        attach_parent_console();
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -141,13 +155,12 @@ fn main() -> anyhow::Result<()> {
         )
         .init();
 
-    let args: Vec<String> = std::env::args().skip(1).collect();
     let db_path = arg_value(&args, "--db")
         .map(PathBuf::from)
         .unwrap_or_else(default_db_path);
 
     // 无头模式:只扫库并打印结果,便于在服务器/CI 上验证整条索引链路。
-    if args.iter().any(|a| a == "--cli") {
+    if is_cli {
         return run_cli(&db_path, arg_value(&args, "--scan").map(PathBuf::from), &args);
     }
 
@@ -1096,6 +1109,25 @@ fn status_line(s: &AppState) -> String {
         format!("{} / {} 首 · {}", shown, s.all.len(), decoder)
     }
 }
+
+// 发布版主程序是 windows 子系统,自身没有控制台句柄。被终端调用时
+// AttachConsole(ATTACH_PARENT_PROCESS) 会复用调用者的控制台,stdout/stderr
+// 随后就能正常写入;从资源管理器双击启动时该调用失败,忽略返回值即可。
+// 直接声明 Win32 符号,省掉一个 windows-sys 直接依赖(kernel32 本来就链接)。
+#[cfg(all(windows, not(debug_assertions)))]
+fn attach_parent_console() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn AttachConsole(dw_process_id: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = 0xFFFF_FFFF;
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(all(windows, not(debug_assertions))))]
+fn attach_parent_console() {}
 
 fn arg_value(args: &[String], key: &str) -> Option<String> {
     args.iter()
