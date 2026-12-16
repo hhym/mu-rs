@@ -1,5 +1,7 @@
 # μ · Mu (Rust 重写)
 
+[![CI](https://github.com/hhym/mu-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/hhym/mu-rs/actions/workflows/ci.yml)
+
 [Kreogist Mu](https://github.com/Kreogist/Mu) 的 Rust 重写:一个跨平台音乐库管理器。
 原版是 C++/Qt5 + 五类动态插件;本版把领域能力沉到 `mu-core`,UI 用 Slint 重画。
 

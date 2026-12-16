@@ -76,19 +76,34 @@ jobs:
 
       # 注意:mu.exe 是 GUI 子系统程序,PowerShell 用 `& exe` 调它不会等它结束,
       # $LASTEXITCODE 拿到的还是上一条命令的。必须 Start-Process -Wait -PassThru。
+      # 仓库里不带音频(samples/ 含版权音源,已 gitignore),所以这里现造一个 1 秒 WAV。
       - name: CLI 冒烟
         shell: pwsh
         run: |
+          $dir = Join-Path $env:TEMP "ci-samples"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $sr = 8000; $n = $sr            # 16-bit mono 1 秒静音
+          $ms = New-Object System.IO.MemoryStream
+          $bw = New-Object System.IO.BinaryWriter($ms)
+          $bw.Write([Text.Encoding]::ASCII.GetBytes("RIFF")); $bw.Write([int32](36 + $n*2))
+          $bw.Write([Text.Encoding]::ASCII.GetBytes("WAVEfmt ")); $bw.Write([int32]16)
+          $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int32]$sr)
+          $bw.Write([int32]($sr*2)); $bw.Write([int16]2); $bw.Write([int16]16)
+          $bw.Write([Text.Encoding]::ASCII.GetBytes("data")); $bw.Write([int32]($n*2))
+          $bw.Write((New-Object byte[] ($n*2))); $bw.Flush()
+          [System.IO.File]::WriteAllBytes((Join-Path $dir "probe.wav"), $ms.ToArray())
+          $bw.Dispose(); $ms.Dispose()
+
           $db  = Join-Path $env:TEMP "ci-smoke.db"
           $log = Join-Path $env:TEMP "ci-smoke.log"
           $p = Start-Process -FilePath (Resolve-Path "target\release\mu.exe") `
-               -ArgumentList '--cli','--db',$db,'--scan','samples' `
+               -ArgumentList '--cli','--db',$db,'--scan',$dir `
                -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log
           Get-Content -LiteralPath $log -Encoding utf8
           if ($p.ExitCode -ne 0) { throw "CLI 扫描失败,退出码 $($p.ExitCode)" }
-          if (-not (Select-String -LiteralPath $log -Pattern '曲库共' -Encoding utf8)) {
-            throw "CLI 没有输出扫库结果,AttachConsole/输出重定向有问题"
-          }
+          $txt = Get-Content -LiteralPath $log -Raw -Encoding utf8
+          if ($txt -notmatch '新增 1') { throw "没有真的把文件入库,输出里找不到「新增 1」" }
+          if ($txt -notmatch '曲库共 1 首') { throw "曲库条数不对" }
 
       - uses: actions/upload-artifact@v4
         with:

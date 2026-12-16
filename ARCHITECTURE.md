@@ -256,3 +256,10 @@ cargo run -p mu-ui               # 图形界面
 ```
 
 无显示环境(云主机)可用 `xvfb-run -a ./target/debug/mu` 启动并截图。
+
+CI(`.github/workflows/ci.yml`)跑两件事:
+
+- **Linux**:装 alsa/fontconfig/freetype/xkbcommon 等构建依赖 + ffmpeg,跑 `cargo test --workspace`。缺 ffmpeg 时,那几个「用真文件造样本」的用例会打印「跳过」直接返回,不会把整条流水线弄红。
+- **Windows**:`cargo build --release` 之后先读 PE 头断言「没有 vcruntime/msvcp 引用 + Subsystem=2(GUI)」,再造一个 1 秒 WAV 跑 `--cli --scan`,断言输出里有「新增 1 / 曲库共 1 首」。最后上传 `mu.exe` 作为 artifact。
+
+Windows 那步必须用 `Start-Process -Wait -PassThru`:GUI 子系统程序在 PowerShell 里用 `& exe` 调用是**不等**的,`$LASTEXITCODE` 拿到的是上一条命令的返回值——第一版 CI 就是这么误判成功的。
