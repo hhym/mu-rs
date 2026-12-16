@@ -29,6 +29,8 @@ pub use app_ui::*;
 
 /// 配色方案表与派生色计算。
 mod theme;
+/// 音量 / 上次扫描目录 / 窗口尺寸的持久化。
+mod settings;
 
 type SharedState = Rc<RefCell<AppState>>;
 type SharedModel = Rc<VecModel<TrackRow>>;
@@ -66,6 +68,10 @@ struct AppState {
     playlist_name: String,
     playlist_missing: usize,
     playlist_source: String,
+    /// 设置里有待落盘的改动(音量拖动时每帧都写文件没必要,攒到 tick 里写)。
+    settings_dirty: bool,
+    /// 内存里的那份设置,落盘时整份覆盖。
+    settings: settings::Settings,
 }
 
 impl AppState {
@@ -185,13 +191,17 @@ fn main() -> anyhow::Result<()> {
         )
     };
 
+    // 设置必须在建窗口之前读:音量和上次的扫描目录都要在第一次绘制前就位。
+    let mut saved = settings::load();
+    saved.volume = saved.volume.clamp(0.0, 1.0);
+
     let mut state = AppState {
         lib,
         all,
         view: Vec::new(),
         queue: Queue::new(),
         engine,
-        volume: 0.8,
+        volume: saved.volume,
         filter: String::new(),
         scan_rx: None,
         lyric_service: Arc::new(lyric_service),
@@ -207,6 +217,8 @@ fn main() -> anyhow::Result<()> {
         playlist_name: String::new(),
         playlist_missing: 0,
         playlist_source: String::new(),
+        settings_dirty: false,
+        settings: saved,
     };
     state.rebuild_view();
     let backend = state.engine.backend_name();
@@ -218,9 +230,17 @@ fn main() -> anyhow::Result<()> {
     ui.set_tracks(ModelRc::from(model.clone()));
     let lyric_model: Rc<VecModel<LyricLine>> = Rc::new(VecModel::default());
     ui.set_lyric_lines(ModelRc::from(lyric_model.clone()));
-    ui.set_volume(0.8);
-
     let st: SharedState = Rc::new(RefCell::new(state));
+
+    // 上次的音量、扫描目录、窗口尺寸在建完窗口后立刻回填,免得先闪一下默认值。
+    {
+        let s = st.borrow();
+        ui.set_volume(s.volume);
+        ui.set_scan_path(s.settings.scan_path.clone().into());
+        if let Some((w, h)) = s.settings.window {
+            ui.window().set_size(slint::PhysicalSize::new(w, h));
+        }
+    }
     refresh_list(&st, &model);
     ui.set_status_text(status_line(&st.borrow()).into());
 
@@ -281,6 +301,12 @@ fn main() -> anyhow::Result<()> {
             if !dir.is_dir() {
                 ui.set_status_text(format!("不是有效目录:{}", dir.display()).into());
                 return;
+            }
+            // 记住这次扫的目录,下次启动直接回填。
+            {
+                let mut st = st.borrow_mut();
+                st.settings.scan_path = dir.to_string_lossy().into_owned();
+                st.settings_dirty = true;
             }
             let (tx, rx) = channel();
             let db = db.clone();
@@ -720,6 +746,48 @@ fn main() -> anyhow::Result<()> {
             let mut s = st.borrow_mut();
             s.volume = v;
             s.engine.set_volume(v);
+            s.settings.volume = v;
+            s.settings_dirty = true;
+        });
+    }
+
+    // 键盘 ←/→:相对跳转,尾部和头部都不越界。
+    {
+        let st = st.clone();
+        ui.on_seek_by(move |delta| {
+            let mut s = st.borrow_mut();
+            let Some(dur_ms) = s.current_track().map(|t| t.duration_ms) else { return };
+            let dur = Duration::from_millis(dur_ms);
+            let cur = s.engine.position();
+            let target = if delta >= 0.0 {
+                (cur + Duration::from_secs_f32(delta as f32)).min(dur)
+            } else {
+                cur.saturating_sub(Duration::from_secs_f32(-delta as f32))
+            };
+            if let Err(err) = s.engine.seek(target) {
+                tracing::warn!("跳转失败:{err:#}");
+            }
+        });
+    }
+
+    // 键盘 ↑/↓:音量 ±5%,同时把滑块位置同步过去。
+    {
+        let st = st.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_nudge_volume(move |delta| {
+            let v = {
+                let mut s = st.borrow_mut();
+                let v = (s.volume + delta as f32).clamp(0.0, 1.0);
+                s.volume = v;
+                s.engine.set_volume(v);
+                s.settings.volume = v;
+                s.settings_dirty = true;
+                v
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_volume(v);
+                ui.set_status_text(format!("音量 {:.0}%", v * 100.0).into());
+            }
         });
     }
 
@@ -732,6 +800,22 @@ fn main() -> anyhow::Result<()> {
         let mini_weak = mini.as_weak();
         tick.start(TimerMode::Repeated, Duration::from_millis(200), move || {
             let Some(ui) = ui_weak.upgrade() else { return };
+
+            // 0) 设置落盘:音量滑块拖动时每帧写文件没必要,攒到 tick 里写。
+            {
+                let pending = {
+                    let mut s = st.borrow_mut();
+                    if s.settings_dirty {
+                        s.settings_dirty = false;
+                        Some(s.settings.clone())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(cfg) = pending {
+                    settings::save(&cfg);
+                }
+            }
 
             // 1) 扫描结果:一轮 tick 里把已经排队的消息全抽干,进度才不会跳帧。
             let mut done: Option<Result<ScanReport, String>> = None;
@@ -880,15 +964,28 @@ fn main() -> anyhow::Result<()> {
 
             // 3) 播完自动下一首
             if finished {
-                let idx = {
+                // advance() 的返回值才是"有没有下一首"。原来丢掉它、只读 current_index(),
+                // 到队尾(顺序播放)时游标原地不动,于是无限重播最后一首。
+                let advanced = {
                     let mut s = st.borrow_mut();
-                    s.queue.advance();
+                    s.queue.advance().is_some()
+                };
+                let idx = if advanced {
+                    let s = st.borrow();
                     s.queue.current_index()
+                } else {
+                    None
                 };
                 if let Some(i) = idx {
                     play_at(&st, &ui_weak, &model, i, true);
                 } else {
+                    // 队尾且非循环:必须把引擎也停掉。
+                    // 只改界面的话引擎仍是 Playing + sink 空,下一轮 tick 又会判"播完",
+                    // 而 advance() 在游标为空时会回落到第一首 —— 表现就是最后一首无限重播。
+                    st.borrow_mut().engine.stop();
                     ui.set_playing(false);
+                    ui.set_progress(0.0);
+                    ui.set_position_text("0:00".into());
                     ui.set_now_title("未在播放".into());
                     ui.set_now_subtitle("".into());
                 }
@@ -897,6 +994,18 @@ fn main() -> anyhow::Result<()> {
     }
 
     ui.run()?;
+
+    // 关窗之后把窗口尺寸和当前音量记下来,下次原样恢复。
+    {
+        let size = ui.window().size();
+        let mut s = st.borrow_mut();
+        s.settings.window = Some((size.width, size.height));
+        s.settings.volume = s.volume;
+    }
+    {
+        let s = st.borrow();
+        settings::save(&s.settings);
+    }
     Ok(())
 }
 
@@ -968,10 +1077,15 @@ fn toggle_playback(st: &SharedState) -> bool {
 }
 
 fn go_next(st: &SharedState, ui_weak: &slint::Weak<MainWindow>, model: &SharedModel) {
-    let idx = {
+    let advanced = {
         let mut s = st.borrow_mut();
-        s.queue.advance();
+        s.queue.advance().is_some()
+    };
+    let idx = if advanced {
+        let s = st.borrow();
         s.queue.current_index()
+    } else {
+        None
     };
     if let Some(i) = idx {
         play_at(st, ui_weak, model, i, true);

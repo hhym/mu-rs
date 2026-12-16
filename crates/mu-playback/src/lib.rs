@@ -242,6 +242,21 @@ impl Source for Deck {
             Deck::Piped(p) => p.total_duration(),
         }
     }
+
+    /// 原生解码可精确跳转,直接交给 rodio 的 Decoder(symphonia 支持随机访问)。
+    ///
+    /// 这个转发是必需的:rodio 的 `Sink::try_seek` 会先问整条音源链能不能 seek,
+    /// `Deck` 不实现就一律报 `Seeking is not supported by source: mu_playback::Deck`,
+    /// 结果进度条拖动和 ←/→ 在 mp3/flac 上完全无效(只有 ffmpeg 路径靠重启进程绕过了)。
+    fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
+        match self {
+            Deck::Native(d) => d.try_seek(pos),
+            // ffmpeg 管道是一条活字节流,没有时间轴可跳;引擎层走"杀进程 + -ss 重启"。
+            Deck::Piped(_) => Err(rodio::source::SeekError::NotSupported {
+                underlying_source: "PcmDeck(ffmpeg pipe)",
+            }),
+        }
+    }
 }
 
 // ---------------------------------------------------------------- rodio 后端
@@ -256,8 +271,16 @@ pub struct RodioEngine {
     decoder: DecoderKind,
     ffmpeg: Option<String>,
     child: Option<Child>,
-    /// 外部解码 seek 后的时间基准。
+    /// 时间基准:seek 之后从这里重新计时。
+    ///
+    /// 为什么不用 `Sink::get_pos()`:它由 rodio 内部按样本计数,跳转之后和真实播放位置
+    /// 对不上(实测 seek 到 3:49 却读回 4:19),UI 进度条会自己乱跳。这里改成
+    /// "seek 点 + 单调时钟",进度、相对跳转、歌词高亮都用同一份时间,至少保证自洽。
     seek_base: Duration,
+    /// 本轮 play 的开始时刻;`None` 表示当前不在播。
+    run_started: Option<Instant>,
+    /// 之前几次 play/pause 累计的时长。
+    paused_elapsed: Duration,
 }
 
 impl RodioEngine {
@@ -281,6 +304,8 @@ impl RodioEngine {
             ffmpeg,
             child: None,
             seek_base: Duration::ZERO,
+            run_started: None,
+            paused_elapsed: Duration::ZERO,
         })
     }
 
@@ -356,6 +381,7 @@ impl PlaybackEngine for RodioEngine {
     fn load(&mut self, path: &Path, autoplay: bool) -> Result<()> {
         self.kill_child();
         self.seek_base = Duration::ZERO;
+        self.paused_elapsed = Duration::ZERO;
         let (deck, kind) = self
             .open_deck(path, Duration::ZERO)
             .with_context(|| format!("载入失败: {}", path.display()))?;
@@ -366,9 +392,11 @@ impl PlaybackEngine for RodioEngine {
         if autoplay {
             self.sink.play();
             self.state = PlaybackState::Playing;
+            self.run_started = Some(Instant::now());
         } else {
             self.sink.pause();
             self.state = PlaybackState::Paused;
+            self.run_started = None;
         }
         Ok(())
     }
@@ -379,6 +407,9 @@ impl PlaybackEngine for RodioEngine {
         }
         self.sink.play();
         self.state = PlaybackState::Playing;
+        if self.run_started.is_none() {
+            self.run_started = Some(Instant::now());
+        }
         Ok(())
     }
 
@@ -386,6 +417,9 @@ impl PlaybackEngine for RodioEngine {
         if self.state == PlaybackState::Playing {
             self.sink.pause();
             self.state = PlaybackState::Paused;
+            if let Some(t) = self.run_started.take() {
+                self.paused_elapsed += t.elapsed();
+            }
         }
     }
 
@@ -395,6 +429,8 @@ impl PlaybackEngine for RodioEngine {
         self.state = PlaybackState::Idle;
         self.path = None;
         self.seek_base = Duration::ZERO;
+        self.run_started = None;
+        self.paused_elapsed = Duration::ZERO;
     }
 
     fn set_volume(&mut self, volume: f32) {
@@ -416,6 +452,8 @@ impl PlaybackEngine for RodioEngine {
                 self.sink.append(deck);
                 self.decoder = kind;
                 self.seek_base = pos;
+                self.paused_elapsed = Duration::ZERO;
+                self.run_started = if was_playing { Some(Instant::now()) } else { None };
                 if was_playing {
                     self.sink.play();
                     self.state = PlaybackState::Playing;
@@ -425,19 +463,37 @@ impl PlaybackEngine for RodioEngine {
                 }
                 Ok(())
             }
-            _ => self
-                .sink
-                .try_seek(pos)
-                .map_err(|e| anyhow::anyhow!("跳转失败: {e}")),
+            _ => {
+                self.sink
+                    .try_seek(pos)
+                    .map_err(|e| anyhow::anyhow!("跳转失败: {e}"))?;
+                self.seek_base = pos;
+                self.paused_elapsed = Duration::ZERO;
+                self.run_started = if was_playing { Some(Instant::now()) } else { None };
+                Ok(())
+            }
         }
     }
 
     fn position(&self) -> Duration {
-        self.seek_base + self.sink.get_pos()
+        let running = self.run_started.map(|t| t.elapsed()).unwrap_or(Duration::ZERO);
+        self.seek_base + self.paused_elapsed + running
     }
 
     fn is_finished(&self) -> bool {
-        matches!(self.state, PlaybackState::Playing) && self.sink.empty()
+        if self.state != PlaybackState::Playing || !self.sink.empty() {
+            return false;
+        }
+        // sink 空不等于播完:刚接上音源时(尤其 ffmpeg 管道的首包还没到)也会短暂为空,
+        // 200ms 的 tick 撞上就会误判"播完"→ 自动换下一首 → 重新载入 → 再误判,
+        // 表现为解码进程每秒重启两三次、曲目永远播不出去。这里按时间给 800ms 宽限,
+        // 真实曲目结束时位置早就超过这个值,不影响正常的自动下一首。
+        let pos = self.position();
+        let done = pos > Duration::from_millis(800);
+        if done {
+            tracing::debug!("is_finished 触发:pos={pos:?} decoder={:?}", self.decoder);
+        }
+        done
     }
 
     fn current_path(&self) -> Option<&Path> {
@@ -581,6 +637,50 @@ mod tests {
         assert!(needs_external_decoder(Path::new("a.dsf")));
         assert!(!needs_external_decoder(Path::new("a.flac")));
         assert!(!needs_external_decoder(Path::new("a.mp3")));
+    }
+
+    /// 手搓一个 1 秒 8kHz 单声道静音 WAV,不依赖 ffmpeg。
+    fn write_silent_wav(path: &Path, frames: u32) {
+        let data_len = frames * 2;
+        let mut buf = Vec::with_capacity(44 + data_len as usize);
+        buf.extend_from_slice(b"RIFF");
+        buf.extend_from_slice(&(36 + data_len).to_le_bytes());
+        buf.extend_from_slice(b"WAVEfmt ");
+        buf.extend_from_slice(&16u32.to_le_bytes()); // fmt 块长度
+        buf.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        buf.extend_from_slice(&1u16.to_le_bytes()); // 单声道
+        buf.extend_from_slice(&8000u32.to_le_bytes());
+        buf.extend_from_slice(&(8000u32 * 2).to_le_bytes()); // 每秒字节数
+        buf.extend_from_slice(&2u16.to_le_bytes()); // 块对齐
+        buf.extend_from_slice(&16u16.to_le_bytes()); // 位深
+        buf.extend_from_slice(b"data");
+        buf.extend_from_slice(&data_len.to_le_bytes());
+        buf.extend_from_slice(&vec![0u8; data_len as usize]);
+        std::fs::write(path, buf).unwrap();
+    }
+
+    /// 回归测试:`Deck` 必须把 try_seek 转给底层 Decoder。
+    /// 少了这段转发,rodio 会报 "Seeking is not supported by source",mp3/flac 上
+    /// 进度条拖动和 ←/→ 全部静默失效(只有 ffmpeg 路径靠重启进程绕过)。
+    #[test]
+    fn native_deck_forwards_seek() {
+        let path = std::env::temp_dir().join(format!("mu-seek-{}.wav", std::process::id()));
+        write_silent_wav(&path, 8000);
+        let file = File::open(&path).unwrap();
+        let mut deck = Deck::Native(rodio::Decoder::try_from(file).unwrap());
+        assert!(deck.try_seek(Duration::from_millis(500)).is_ok());
+        assert_eq!(deck.sample_rate(), 8000);
+        assert!(deck.total_duration().is_some_and(|d| d >= Duration::from_millis(900)));
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// ffmpeg 管道没有时间轴:必须明确拒绝,让引擎层走"杀进程 + -ss 重启"。
+    #[test]
+    fn piped_deck_refuses_seek() {
+        let (tx, rx) = sync_channel(1);
+        let mut deck = Deck::Piped(PcmDeck::new(rx, 44_100, 2));
+        assert!(deck.try_seek(Duration::from_secs(1)).is_err());
+        drop(tx);
     }
 
     #[test]

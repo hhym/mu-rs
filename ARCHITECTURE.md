@@ -183,6 +183,26 @@ v0.1.0 的 Windows 包是手工编、手工传的:改一次代码要在 Windows 
 
 原版 `knmusicstoreneteasebackend` 依赖 2018 年前的网易接口,已不可用。重写版不复活它。
 
+### 3.16 键盘快捷键:窗口级 FocusScope,焦点是会丢的
+
+快捷键挂在窗口根上一个**空尺寸的 `FocusScope`** 里,`Window.forward-focus` 指过去,启动即持有键盘焦点。这样不需要给每个控件绑快捷键,也不会和输入框打架:焦点进了 `MuInput`,按键自然进输入框,`Space` 就是空格而不是播放。
+
+代价是焦点"会被输入框拿走且拿不回来",所以列表行点击、搜索框和目录框的回车都补了一句 `keys.focus()`。这是 Slint 里手写焦点管理的常见套路,值得记住的是:**别指望按钮点击后焦点自动回到根节点**。
+
+### 3.17 播放位置:自己记时钟,不用 `Sink::get_pos()`
+
+`position()` 原来是 `seek_base + sink.get_pos()`。`get_pos` 是 rodio 内部按样本计数算出来的,一旦发生过 seek 就和真实播放位置脱节 —— 实测 seek 到 3:49,读回来是 4:19,进度条和歌词高亮跟着一起乱。
+
+改成三个字段:时间基准 `seek_base`、本轮 play 起点 `run_started`、累计暂停时长 `paused_elapsed`,
+`position() = seek_base + paused_elapsed + run_started.elapsed()`。这套账自己维护,不依赖解码器内部状态,进度、相对跳转(`←/→`)、歌词高亮至少彼此自洽。ffmpeg 路径本来就是"重启进程 + 时间基准前移",同一套账正好通用。
+
+### 3.18 队尾必须真的停:一个 `current_index()` 引发的无限重播
+
+`Queue::advance()` 返回 `Option<&Track>` 说明"有没有下一首",而 UI 里写的是 `advance(); current_index()` —— 返回值被丢掉。顺序播放(`Repeat::Off`)到最后一首时游标原地不动,于是"播完 → 又载入同一首";更糟的是只改了界面状态、引擎还是 `Playing`+空 sink,下一轮 tick 继续判"播完",解码进程被反复重启。
+
+修法两层:用 `advance().is_some()` 决定要不要往下走;队尾时调用 `engine.stop()` 把状态真的落到 `Idle`。顺带发现 `sink.empty()` 在音源刚接上时会短暂为真,tick 200ms 很容易撞上,于是加 800ms 宽限再认定"播完"。
+
+
 ---
 
 ## 4. 线程与事件模型
@@ -242,7 +262,7 @@ CREATE TABLE tracks (
 
 ## 7. 与原版的能力缺口(明确列出,避免误解)
 
-- 格式覆盖:原生路径覆盖 mp3/flac/ogg/opus/wav/m4a/aac/alac/aiff;**ape、wma、wv、tak、dsd、mpc、dts、ac3 走 ffmpeg 进程**,已实测可播(seek 是「杀进程 + `-ss` 重新拉起」,精度受关键帧影响,不是原地跳转;无 gapless)。系统里没有 ffmpeg 时这些格式会明确报错,而不是静默失败。
+- 格式覆盖:原生路径覆盖 mp3/flac/ogg/opus/wav/m4a/aac/alac/aiff;**ape、wma、wv、tak、dsd、mpc、dts、ac3 走 ffmpeg 进程**,已实测可播(**ffmpeg 路径**的 seek 是「杀进程 + `-ss` 重新拉起」,精度受关键帧影响,不是原地跳转,也无 gapless;**原生路径**(mp3/flac/ogg/m4a…)是可精确跳转的,只要 `Deck` 把 `try_seek` 转给解码器)。系统里没有 ffmpeg 时这些格式会明确报错,而不是静默失败。
 - 标签写入:支持 ID3v2 / Vorbis Comments / MP4 ilst / APEv2,策略是「读整块标签 → 改字段 → 整体写回」,原有封面、歌词、自定义帧保留;写入后回读并同步数据库。ID3v1 不单独写(只在缺失标签区时新建主标签),没有标签区的容器(Mp4/Asf 等)按 lofty 默认行为建标签。
 - 无标签容器的入库:lofty 读不出(WMA/ASF 等)时用 ffprobe 兜底拿时长/码率,文件名当标题 —— 不让"标签不支持"变成"整首歌消失"。
 - 列表格式:m3u/m3u8、xspf、wpl、iTunes XML(`file://` → 路径、`%XX` 解码)、ttpl(`<Song><FileName>`)都能解析;写入只做了 m3u8 导出(导出即写 `#EXTINF` + 绝对路径)。
@@ -259,7 +279,9 @@ CREATE TABLE tracks (
 cargo build --workspace          # 构建
 cargo test -p mu-core            # 39 个领域单测
 cargo test -p mu-lyrics          # 11 个取词/缓存单测
-cargo test                       # 合计 62 个
+cargo test -p mu-playback        # 7 个解码/引擎单测(含 2 个 seek 回归)
+cargo test -p mu-ui              # 12 个配色 + 设置单测
+cargo test                       # 合计 69 个
 cargo run -p mu-ui -- --cli --scan ./samples --db /tmp/mu.db   # 无头验证索引链路
 cargo run -p mu-ui               # 图形界面
 ```

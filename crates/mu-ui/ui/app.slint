@@ -400,6 +400,39 @@ export component MainWindow inherits Window {
     width: 1080px;
     height: 700px;
     background: Theme.bg;
+    forward-focus: keys;
+
+    // 键盘快捷键:空格播放/暂停,←/→ 退/进 5 秒,↑/↓ 音量 ±5%。
+    // 焦点在搜索框里时按键照旧进输入框(这个 FocusScope 这时本来也没有焦点),
+    // 焦点被输入框拿走之后,靠下面各处"点一下就 keys.focus()"把键盘收回来。
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (root.editor-open || root.theme-open) {
+                return reject;
+            }
+            if (event.text == Key.Space) {
+                root.toggle-play();
+                return accept;
+            }
+            if (event.text == Key.RightArrow) {
+                root.seek-by(5.0);
+                return accept;
+            }
+            if (event.text == Key.LeftArrow) {
+                root.seek-by(-5.0);
+                return accept;
+            }
+            if (event.text == Key.UpArrow) {
+                root.nudge-volume(0.05);
+                return accept;
+            }
+            if (event.text == Key.DownArrow) {
+                root.nudge-volume(-0.05);
+                return accept;
+            }
+            return reject;
+        }
+    }
 
     in property <[TrackRow]> tracks;
     in property <[LyricLine]> lyric-lines;
@@ -425,6 +458,10 @@ export component MainWindow inherits Window {
     callback next-track();
     callback prev-track();
     callback seek(float);
+    // 相对跳转(秒,可为负):键盘 ←/→ 用。
+    callback seek-by(float);
+    // 相对音量(可正可负):键盘 ↑/↓ 用。
+    callback nudge-volume(float);
     callback set-volume(float);
     callback open-mini();
     callback open-editor();
@@ -485,13 +522,14 @@ export component MainWindow inherits Window {
                     placeholder: "搜索 标题 / 艺人 / 专辑";
                     text <=> root.search-text;
                     edited(t) => { root.search(t); }
+                    accepted(t) => { root.search(t); keys.focus(); }
                 }
 
                 MuInput {
                     width: 300px;
                     placeholder: "音乐目录,例如 /home/me/Music";
                     text <=> root.scan-path;
-                    accepted(t) => { root.scan(t); }
+                    accepted(t) => { root.scan(t); keys.focus(); }
                 }
 
                 MuButton {
@@ -731,7 +769,10 @@ export component MainWindow inherits Window {
                                 }
 
                                 ta := TouchArea {
-                                    clicked => { root.play-index(row.idx); }
+                                    clicked => {
+                                        root.play-index(row.idx);
+                                        keys.focus();
+                                    }
                                 }
                             }
 

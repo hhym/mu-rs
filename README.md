@@ -71,7 +71,12 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 | `MU_ARTWORK_CACHE` | 封面缓存目录,默认 `~/.cache/mu/artwork` |
 | `MU_FFMPEG` | 指定 ffmpeg 路径(文件或目录) |
 
-配置文件:`%APPDATA%\mu\theme.txt`(其它平台 `$XDG_CONFIG_HOME/mu` 或 `~/.config/mu`),只存配色名。
+配置文件都在 `%APPDATA%\mu\`(其它平台 `$XDG_CONFIG_HOME/mu` 或 `~/.config/mu`):
+
+| 文件 | 内容 |
+| --- | --- |
+| `theme.txt` | 只存配色名,如 `午夜紫灰` |
+| `settings.ini` | `volume=` / `scan_path=` / `window=宽x高`,删掉某一行就回到默认值 |
 
 ## 下载
 
@@ -107,6 +112,17 @@ Linux 便携包用 `scripts/package-linux-portable.sh` 现打,本地想复现同
 cargo build --release -p mu-ui
 ./scripts/package-linux-portable.sh target/release/mu dist/linux-portable
 ```
+
+## 快捷键
+
+| 按键 | 作用 |
+| --- | --- |
+| `空格` | 播放 / 暂停 |
+| `←` `→` | 退 / 进 5 秒 |
+| `↑` `↓` | 音量 ±5% |
+| `Enter` | 搜索框、目录框里回车即执行 |
+
+焦点在搜索框里时,按键照旧输给输入框;点一下列表任意位置就回到快捷键。
 
 ## 当前能力
 

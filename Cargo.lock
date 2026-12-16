@@ -2858,7 +2858,7 @@ dependencies = [
 
 [[package]]
 name = "mu-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "lofty",
  "roxmltree 0.20.0",
@@ -2870,7 +2870,7 @@ dependencies = [
 
 [[package]]
 name = "mu-lyrics"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "lofty",
@@ -2885,7 +2885,7 @@ dependencies = [
 
 [[package]]
 name = "mu-playback"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "mu-core",
@@ -2895,7 +2895,7 @@ dependencies = [
 
 [[package]]
 name = "mu-ui"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "mu-core",
