@@ -13,9 +13,7 @@ git add -A && git commit -m "feat: ..." && git push
 下面是别人拿到这个仓库 / 换机器时的做法。
 
 
-代码已经在本机初始化为一个正经的 git 仓库（`mu-rs/`，2 个提交，61 个文件，含 GPL-2.0 许可证），只差远端。
-
-## 情况一：你已经在 GitHub 建好空仓库
+## 换台机器怎么接上
 
 在本机 `mu-rs/` 里执行：
 
@@ -26,7 +24,7 @@ git push -u origin master
 
 （HTTPS 方式把地址换成 `https://github.com/hhym/mu-rs.git` 即可。）
 
-## 情况二：从别处拿到这个仓库
+## 从别处拿到这个仓库
 
 `mu-rs-git.bundle` 是完整的仓库快照（含提交历史），拷到任何一台机器：
 
