@@ -1,0 +1,4 @@
+# Windows 分发用静态 CRT：产物不依赖 VC++ 运行库，可单文件分发。
+# 首次生效会触发依赖全量重编（本机约 54 分钟），之后增量正常。
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

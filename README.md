@@ -70,6 +70,16 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 
 配置文件:`%APPDATA%\mu\theme.txt`(其它平台 `$XDG_CONFIG_HOME/mu` 或 `~/.config/mu`),只存配色名。
 
+## 构建
+
+```sh
+cargo build --release -p mu-ui          # 产物 target/release/mu(.exe)
+cargo test  --release --workspace       # 62 项单测
+```
+
+Windows 侧 `.cargo/config.toml` 里开了 `+crt-static`,产物不依赖 VC++ 运行库,可单文件分发;
+这一改会让依赖全量重编一次(本机约 54 分钟),之后增量正常。Linux 不需要额外配置。
+
 ## 当前能力
 
 - 目录递归扫描 + SQLite 索引,按 `(mtime, size)` 增量更新
