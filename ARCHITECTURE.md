@@ -274,3 +274,9 @@ CI(`.github/workflows/ci.yml`)跑两件事:
 Windows 那步必须用 `Start-Process -Wait -PassThru`:GUI 子系统程序在 PowerShell 里用 `& exe` 调用是**不等**的,`$LASTEXITCODE` 拿到的是上一条命令的返回值——第一版 CI 就是这么误判成功的。
 
 发布走 `.github/workflows/release.yml`(见 §3.14),和日常 CI 分开:日常 CI 每次 push 都跑单测,发布流水线只在打 tag 时跑,免得每次提交都产出三个几十 MB 的包。发布流水线里也带了一次 Linux 便携包冒烟——用 `env -i` 清空环境跑 `run.sh --scan`,验证「包内库够不够用」,这是 `ldd` 拷库那套最容易被忽略的失败点。
+v0.1.1 是这条流水线第一次真正跑出来的版本:tag `v0.1.1` 推上去 7 分 48 秒后,release 上多了三个资产
+(`mu-rs-windows-x86_64.zip` 11,212,087 B / `mu-rs-linux-x86_64-portable.tar.gz` 15,308,055 B /
+`mu-rs-linux-x86_64.zip` 13,877,394 B),说明只有一处维护地(CHANGELOG)这件事是成立的。
+拿到 CI 产物后又复核了一遍:`mu.exe` 23,814,144 B、PE 头 Subsystem=2、二进制里搜不到 `vcruntime140.dll`;
+Linux 便携包 `env -i ./run.sh --cli --scan` 正常扫库,Xvfb 下界面照常起得来——冷缓存下 Windows 那一步是主耗时项,
+之后有缓存会快一截。
