@@ -257,6 +257,7 @@ component MuSlider inherits Rectangle {
     background: transparent;
 
     Rectangle {
+        x: 0px;
         y: (parent.height - 4px) / 2;
         width: parent.width;
         height: 4px;
@@ -264,7 +265,10 @@ component MuSlider inherits Rectangle {
         background: Theme.border;
     }
 
+    // x 必须显式写 0:在 Rectangle 里塞一个只给了 width 的子元素时,Slint 会把它
+    // 水平居中(不是靠左),结果"已播段"变成飘在轨道中间的一小截,和滑块位置对不上。
     Rectangle {
+        x: 0px;
         y: (parent.height - 4px) / 2;
         width: parent.width * root.value;
         height: 4px;
@@ -282,7 +286,13 @@ component MuSlider inherits Rectangle {
     }
 
     ta := TouchArea {
+        // 拖动跟单击都要能跳:之前只接了 moved,点一下轨道没有任何反应。
         moved => {
+            if (root.width > 0px) {
+                root.changed(max(0.0, min(1.0, ta.mouse-x / root.width)));
+            }
+        }
+        clicked => {
             if (root.width > 0px) {
                 root.changed(max(0.0, min(1.0, ta.mouse-x / root.width)));
             }
@@ -1521,6 +1531,7 @@ export component MiniWindow inherits Window {
                     background: Theme.track;
 
                     Rectangle {
+                        x: 0px;
                         width: root.progress * parent.width;
                         height: 3px;
                         border-radius: 2px;
