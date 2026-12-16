@@ -158,7 +158,19 @@ LRCLib 客户端移植了自有插件 `lrclib-lyrics` 的取词策略并做了�
 
 Slint 侧只有一个 `export global Icons`(两套 image 数组 + 16 个下标常量)和 `component Icon`(按 `Theme.dark` / `on_primary_dark` 选 source),用起来就是 `Icon { icon-id: Icons.play; size: 14px; }`。
 
-### 3.7 砍掉音乐商店
+### 3.11 工具栏图标:图标 + 文字,不做纯图标
+
+四个工具栏按钮(扫描 / 迷你 / 编辑 / 配色)先做成**纯图标**(40px 宽、17px 图标),实际截图发现两个问题:午夜紫灰那套主色 `#2A2438` 和工具栏底色 `#1A1B24` 几乎同色,四个图标看起来像浮在右上角、没有按钮轮廓;去掉中文标签后也失去了"这里是干什么"的线索。最终回到**图标 + 文字**(76px 宽、14px 图标),`MuButton` 里保留 `icon-only` 开关但默认 `false`,以后要试纯图标方案直接打开即可,不用改组件。
+
+### 3.12 窗口与发布形态:GUI 子系统 + CLI 挂父终端
+
+发布版 `mu.exe` 加 `windows_subsystem = "windows"`(仅在 `not(debug_assertions)` 时生效),双击启动不再弹黑色控制台窗口;调试版仍带控制台,日志直接可看。
+
+副作用是进程不再自带 stdout,`--cli` 的输出会无处可去。处理办法是 `main()` 一开始就读 args、判 `--cli`,是 CLI 就 `AttachConsole(ATTACH_PARENT_PROCESS)` 挂到调用者终端,再初始化 tracing;从资源管理器双击时该调用失败,忽略返回值即可。符号用 `#[link(name = "kernel32")] extern "system"` 直接声明,不为此引入 `windows-sys` 直接依赖。
+
+PE 头 Subsystem 字段为 2(GUI),进程窗口枚举里不再出现 `ConsoleWindowClass`;真机验收时用这两点判断改动是否真的生效,而不是只看"没弹窗"。
+
+### 3.13 砍掉音乐商店
 
 原版 `knmusicstoreneteasebackend` 依赖 2018 年前的网易接口,已不可用。重写版不复活它。
 
