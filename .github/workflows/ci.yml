@@ -24,7 +24,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev \
-            libxkbcommon-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+            libxkbcommon-dev libx11-dev libxcb1-dev libgl1-mesa-dev \
+            ffmpeg
+          # ffmpeg 不是构建依赖,是给「用真文件造样本」的那几个 mu-core 测试用的。
+          # 单测本身对缺少 ffmpeg 是容错的(会打印「跳过」直接 return),
+          # 这里装上是为了让 CI 真的覆盖到解析/写标签/取封面这三条链路。
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -70,12 +74,21 @@ jobs:
           if ($sub -ne 2) { throw "PE Subsystem = $sub,期望 2(GUI),否则会弹控制台窗口" }
           "mu.exe $((Get-Item $exe).Length) 字节,Subsystem=GUI,静态 CRT"
 
+      # 注意:mu.exe 是 GUI 子系统程序,PowerShell 用 `& exe` 调它不会等它结束,
+      # $LASTEXITCODE 拿到的还是上一条命令的。必须 Start-Process -Wait -PassThru。
       - name: CLI 冒烟
         shell: pwsh
         run: |
-          $db = Join-Path $env:TEMP "ci-smoke.db"
-          & target\release\mu.exe --cli --db $db --scan samples
-          if ($LASTEXITCODE -ne 0) { throw "CLI 扫描失败,退出码 $LASTEXITCODE" }
+          $db  = Join-Path $env:TEMP "ci-smoke.db"
+          $log = Join-Path $env:TEMP "ci-smoke.log"
+          $p = Start-Process -FilePath (Resolve-Path "target\release\mu.exe") `
+               -ArgumentList '--cli','--db',$db,'--scan','samples' `
+               -Wait -PassThru -NoNewWindow -RedirectStandardOutput $log
+          Get-Content -LiteralPath $log -Encoding utf8
+          if ($p.ExitCode -ne 0) { throw "CLI 扫描失败,退出码 $($p.ExitCode)" }
+          if (-not (Select-String -LiteralPath $log -Pattern '曲库共' -Encoding utf8)) {
+            throw "CLI 没有输出扫库结果,AttachConsole/输出重定向有问题"
+          }
 
       - uses: actions/upload-artifact@v4
         with:
