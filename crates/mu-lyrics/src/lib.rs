@@ -65,7 +65,9 @@ impl LyricsProvider for SidecarProvider {
 
     fn fetch(&self, track: &Track) -> Option<LyricHit> {
         let path = sidecar_path(&track.path)?;
-        let text = std::fs::read_to_string(&path).ok()?;
+        // 老 .lrc 大多是 GBK/GB18030,直接 read_to_string 会失败并静默丢词。
+        let bytes = std::fs::read(&path).ok()?;
+        let text = mu_core::decode_bytes(&bytes);
         LyricHit::from_text(text, true, SOURCE_SIDECAR, track.duration_ms)
     }
 }

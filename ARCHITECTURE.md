@@ -244,6 +244,38 @@ v0.1.0 的 Windows 包是手工编、手工传的:改一次代码要在 Windows 
 `play_at()` 里补了一句"队列长度和当前页不一致就先按当前页重灌",否则清空后点曲目会出现
 "歌在放、队列为空、下一首没得推"。
 
+### 3.21 标签乱码:Latin-1 形态的回推
+
+中文圈的老 MP3 大量存在同一类坏标签:ID3v2 文本帧的编码字节写成 `0x00`(声明 ISO-8859-1),
+内容却是 GBK 字节。`lofty` 严格照声明解码,于是 `经典歌曲` 变成 `¾­µä¸èÇú`。
+这不是 `lofty` 的 bug —— 文件本身就是自相矛盾的,只能在解析层做**可逆回推**。
+
+`mu-core/src/text.rs` 的两层入口:
+
+- `repair(&str)`:单字符串修复。先确认字符串里没有 CJK(有 CJK 就说明解码是对的,直接放过),
+  再把"被当成单字节字符集解出来"的字符还原成原始字节 —— 真 Latin-1(≤U+00FF 一一对应)
+  和 Windows-1252(`0x80..0x9F` 映射成 `œ € ™`,Windows 侧更常见)两种来路都认。
+  然后按「严格 UTF-8 → GBK」重新解码,只认可信结果。
+- `decode_bytes(&[u8])`:整文件解码,顺序是 BOM(UTF-8 / UTF-16LE / UTF-16BE)→ 严格 UTF-8
+  → GBK → 有损 UTF-8。`.lrc` 和播放列表都走它。
+
+两个防误伤的口径很关键,都是被单测逼出来的:
+
+- **GBK 分支要求解出至少两个汉字**。单字节的西文重音恰好能拼成合法 GBK 双字节
+  (`Björk` 的 `ö`+`r` → `鰎`),不设这个门槛就会把正常西文歌名改坏。
+- **UTF-8 分支要求结果含 CJK**。否则 `Ã©tude` 这类本来就是"UTF-8 被当 Latin-1 读"的二手文本
+  会被反复"修"成大杂烩。
+
+旧库怎么修:增量扫描只比 `mtime + size_bytes`,标签变了但文件时间没变的条目永远碰不到。
+所以 `Library::open()` 里按 `PRAGMA user_version` 跑一次性 `migrate_repair_text`,
+把 `title / artist / album / album_artist / genre` 五列过一遍 `repair` 再写回;
+修复本身幂等,认不出来就原样保留,重复打开不会累积改动。
+
+验证:`cargo test -p mu-core` 里 `text::*` 五组用例 + `library::open_repairs_mojibake_already_in_db`
+(伪造一条 0.2.1 时代的坏记录,打开后应变成「0001经典歌曲 - 微山湖」)。
+端到端则用一段把 GBK 字节写进 `TIT2`、编码字节填 `0x00` 的 MP3 过 `--cli --scan`,
+输出必须是正常中文。
+
 ---
 
 ## 4. 线程与事件模型
@@ -318,11 +350,11 @@ CREATE TABLE tracks (
 
 ```bash
 cargo build --workspace          # 构建
-cargo test -p mu-core            # 39 个领域单测
+cargo test -p mu-core            # 47 个领域单测(含编码回推 6 组)
 cargo test -p mu-lyrics          # 11 个取词/缓存单测
 cargo test -p mu-playback        # 7 个解码/引擎单测(含 2 个 seek 回归)
 cargo test -p mu-ui              # 13 个配色 + 设置 + 库路径单测
-cargo test                       # 合计 70 个
+cargo test                       # 合计 78 个
 cargo run -p mu-ui -- --cli --scan ./samples --db /tmp/mu.db   # 无头验证索引链路
 cargo run -p mu-ui               # 图形界面
 ```

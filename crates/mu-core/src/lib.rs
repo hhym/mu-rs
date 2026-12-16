@@ -16,9 +16,11 @@ pub mod playlist;
 pub mod query;
 pub mod queue;
 pub mod tagging;
+pub mod text;
 
 pub use artwork::Cover;
 pub use library::{Library, ScanReport, AUDIO_EXTENSIONS};
 pub use model::{Track, TrackId};
 pub use query::{Condition, Field, Mode, Op, Query};
 pub use queue::{Queue, Repeat};
+pub use text::{decode_bytes, repair as repair_text};

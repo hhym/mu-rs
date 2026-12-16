@@ -58,7 +58,8 @@ pub struct PlaylistFile {
 pub fn read(path: &Path) -> Result<PlaylistFile, PlaylistError> {
     let format = PlaylistFormat::from_extension(path)
         .ok_or_else(|| PlaylistError::Parse(format!("不支持的播放列表后缀: {}", path.display())))?;
-    let text = std::fs::read_to_string(path)?;
+    // 播放列表常是 GBK 或带 BOM 的 UTF-8,统一走编码嗅探。
+    let text = crate::text::decode_bytes(&std::fs::read(path)?);
     let base = path.parent().unwrap_or_else(|| Path::new("."));
     let raw = match format {
         PlaylistFormat::M3u => parse_m3u(&text),

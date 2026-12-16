@@ -2,6 +2,7 @@
 //! Rust 侧统一交给 `lofty`,一个入口覆盖全部格式。
 
 use crate::model::Track;
+use crate::text::repair;
 use std::fs;
 use std::path::Path;
 use std::time::UNIX_EPOCH;
@@ -170,26 +171,28 @@ pub fn read_track(path: &Path) -> Result<Track, TagError> {
 
     // primary_tag 是容器首选的标签区(如 ID3v2 优先于 ID3v1),缺失再看第一个可用标签。
     if let Some(tag) = tagged.primary_tag().or_else(|| tagged.first_tag()) {
+        // 帧编码声明为 ISO-8859-1、内容其实是 GBK/UTF-8 的老文件很多,
+        // 解析入口统一过一遍乱码回推(见 `text::repair`)。
         if let Some(v) = tag.title() {
-            let v = v.trim();
+            let v = repair(v.trim());
             if !v.is_empty() {
-                track.title = v.to_string();
+                track.title = v;
             }
         }
         if let Some(v) = tag.artist() {
-            track.artist = v.trim().to_string();
+            track.artist = repair(v.trim());
         }
         if let Some(v) = tag.album() {
-            track.album = v.trim().to_string();
+            track.album = repair(v.trim());
         }
         if let Some(v) = tag.get_string(&ItemKey::AlbumArtist) {
-            track.album_artist = v.trim().to_string();
+            track.album_artist = repair(v.trim());
         }
         if track.album_artist.is_empty() {
             track.album_artist = track.artist.clone();
         }
         if let Some(v) = tag.genre() {
-            track.genre = v.trim().to_string();
+            track.genre = repair(v.trim());
         }
         track.year = tag.year();
         track.track_no = tag.track();

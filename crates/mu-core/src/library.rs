@@ -6,6 +6,7 @@
 use crate::model::{Track, TrackId};
 use crate::query::Query;
 use crate::tagging;
+use crate::text::repair;
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 use walkdir::WalkDir;
@@ -98,6 +99,7 @@ impl Library {
             CREATE INDEX IF NOT EXISTS idx_album  ON tracks(album);
             "#,
         )?;
+        migrate_repair_text(&conn)?;
         Ok(Self { conn })
     }
 
@@ -236,6 +238,45 @@ impl Library {
 }
 
 /// 标签读取失败时的兜底:用 ffprobe 拿时长/码率,文件名当时标题。
+
+/// 一次性修库:0.2.1 及更早扫描进来的标题是"GBK 当 Latin-1 读"的乱码,
+/// 而增量扫描只比 mtime/size,永远碰不到它们。这里按 `user_version` 只跑一次,
+/// 把已存文本回推修复(`text::repair` 幂等,认不出来就原样保留)。
+fn migrate_repair_text(conn: &rusqlite::Connection) -> Result<(), rusqlite::Error> {
+    const VERSION: i64 = 1;
+    let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version >= VERSION {
+        return Ok(());
+    }
+    let rows: Vec<(i64, String, String, String, String, String)> = {
+        let mut stmt = conn.prepare(
+            "SELECT id, title, artist, album, album_artist, genre FROM tracks",
+        )?;
+        let iter = stmt.query_map([], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+        })?;
+        iter.collect::<Result<_, _>>()?
+    };
+    for (id, title, artist, album, album_artist, genre) in rows {
+        let fixed = (
+            repair(&title),
+            repair(&artist),
+            repair(&album),
+            repair(&album_artist),
+            repair(&genre),
+        );
+        if fixed != (title, artist, album, album_artist, genre) {
+            conn.execute(
+                "UPDATE tracks SET title=?2, artist=?3, album=?4, album_artist=?5, genre=?6
+                 WHERE id=?1",
+                rusqlite::params![id, fixed.0, fixed.1, fixed.2, fixed.3, fixed.4],
+            )?;
+        }
+    }
+    conn.execute_batch(&format!("PRAGMA user_version = {VERSION}"))?;
+    Ok(())
+}
+
 fn fallback_track(path: &Path) -> Option<Track> {
     let info = crate::ffmpeg::probe(path)?;
     let meta = std::fs::metadata(path).ok()?;
@@ -393,6 +434,49 @@ mod tests {
             .find_by_path(Path::new("/music/nope.mp3"))
             .unwrap()
             .is_none());
+    }
+
+    /// 老库里的乱码标题要能在打开时被一次性修好(mtime 没变,增量扫描指望不上)。
+    #[test]
+    fn open_repairs_mojibake_already_in_db() {
+        let dir = std::env::temp_dir().join(format!("mu-mojibake-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("library.db");
+
+        // 伪造一条 0.2.1 时代的坏记录。
+        {
+            let conn = rusqlite::Connection::open(&db).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE tracks (
+                    id INTEGER PRIMARY KEY, path TEXT NOT NULL UNIQUE, title TEXT NOT NULL,
+                    artist TEXT NOT NULL, album TEXT NOT NULL, album_artist TEXT NOT NULL,
+                    genre TEXT NOT NULL, year INTEGER, track_no INTEGER, disc_no INTEGER,
+                    duration_ms INTEGER NOT NULL, bitrate_kbps INTEGER, sample_rate INTEGER,
+                    channels INTEGER, format TEXT NOT NULL, size_bytes INTEGER NOT NULL,
+                    mtime INTEGER NOT NULL);",
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO tracks VALUES (1,'/m/1.mp3','0001¾­µä¸èÇú - Î¢É½ºþ','Î´ÖªÒÕÈË',
+                 'ÑéÊÕ','Î´ÖªÒÕÈË','Other',NULL,NULL,NULL,1000,NULL,NULL,NULL,'MP3',10,5)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let lib = Library::open(&db).unwrap();
+        let all = lib.all().unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].title, "0001经典歌曲 - 微山湖");
+        assert_eq!(all[0].artist, "未知艺人");
+        assert_eq!(all[0].album, "验收");
+        drop(lib);
+
+        // 再开一次不应重复改动,也不该把修好的文本弄坏。
+        let lib = Library::open(&db).unwrap();
+        assert_eq!(lib.all().unwrap()[0].title, "0001经典歌曲 - 微山湖");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
