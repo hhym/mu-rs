@@ -454,6 +454,19 @@ export component MainWindow inherits Window {
     in property <[TrackRow]> tracks;
     // 右栏播放队列(与当前页的曲目一一对应)
     in-out property <[QueueRow]> queue-rows;
+    // 三处按窗口宽度让位的开关。不能在列/卡片里直接绑 root.width(会形成布局绑定环,
+    // Slint 会警告且可能 panic),改成 width 变化时更新这几个普通属性。
+    in-out property <bool> show-artist: true;
+    in-out property <bool> show-album: true;
+    in-out property <bool> show-card: true;
+    in-out property <bool> show-queue: true;
+    changed width => {
+        root.show-artist = root.width >= 1000px;
+        root.show-album = root.width >= 1240px;
+        root.show-card = root.width >= 980px;
+        root.show-queue = root.width >= 1180px;
+    }
+
     // 队列栏头部的"N 首待播"直接由模型长度派生,不用 Rust 再同步一次。
     property <string> queue-note: "\{root.queue-rows.length} 首待播";
     in property <bool> shuffle-on: false;
@@ -756,19 +769,18 @@ export component MainWindow inherits Window {
                                     }
                                     Text {
                                         text: "艺术家";
-                                        visible: root.width >= 1040px;
+                                        // 窄窗口把整列宽度收成 0(只 visible:false 的话列位还占着宽度)
+                                        width: root.show-artist ? 104px : 0px;
                                         color: Theme.text_faint;
                                         font-size: 11px;
-                                        width: 104px;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
                                     Text {
                                         text: "专辑";
-                                        visible: root.width >= 1160px;
+                                        width: root.show-album ? 104px : 0px;
                                         color: Theme.text_faint;
                                         font-size: 11px;
-                                        width: 104px;
                                         vertical-alignment: center;
                                         overflow: elide;
                                     }
@@ -798,7 +810,7 @@ export component MainWindow inherits Window {
 
                                             Text {
                                                 text: "\{row.idx + 1}";
-                                                color: row.playing ? Theme.primary : Theme.text_faint;
+                                                color: row.playing ? Theme.text : Theme.text_faint;
                                                 font-size: 11px;
                                                 width: 24px;
                                                 vertical-alignment: center;
@@ -806,7 +818,7 @@ export component MainWindow inherits Window {
 
                                             Text {
                                                 text: row.title;
-                                                color: row.playing ? Theme.primary : Theme.text;
+                                                color: Theme.text;
                                                 font-size: 13px;
                                                 vertical-alignment: center;
                                                 overflow: elide;
@@ -815,19 +827,17 @@ export component MainWindow inherits Window {
 
                                             Text {
                                                 text: row.artist;
-                                                visible: root.width >= 1040px;
+                                                width: root.show-artist ? 104px : 0px;
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
-                                                width: 104px;
                                                 vertical-alignment: center;
                                                 overflow: elide;
                                             }
                                             Text {
                                                 text: row.album;
-                                                visible: root.width >= 1160px;
+                                                width: root.show-album ? 104px : 0px;
                                                 color: Theme.text_muted;
                                                 font-size: 11px;
-                                                width: 104px;
                                                 vertical-alignment: center;
                                                 overflow: elide;
                                             }
@@ -873,8 +883,7 @@ export component MainWindow inherits Window {
                     // 正在播放卡:大封面 + 标题 + 艺人 + 专辑
                     // 窗口太窄时整张卡让位(Slint 的布局会跳过不可见元素,不会留空档)
                     Rectangle {
-                        visible: root.width >= 940px;
-                        width: 268px;
+                        width: root.show-card ? 268px : 0px;
                         clip: true;
                         border-radius: 10px;
                         background: Theme.surface;
@@ -1006,8 +1015,7 @@ export component MainWindow inherits Window {
 
             // ── 右侧:播放队列 ─────────────────────────────────
             Rectangle {
-                visible: root.width >= 1000px;
-                width: 272px;
+                width: root.show-queue ? 272px : 0px;
                 clip: true;
                 background: Theme.surface_deep;
 
@@ -1108,7 +1116,7 @@ export component MainWindow inherits Window {
 
                                         Text {
                                             text: q.title;
-                                            color: q.playing ? Theme.primary : Theme.text;
+                                            color: Theme.text;
                                             font-size: 12px;
                                             overflow: elide;
                                         }
