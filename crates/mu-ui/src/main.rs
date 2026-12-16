@@ -72,6 +72,8 @@ struct AppState {
     settings_dirty: bool,
     /// 内存里的那份设置,落盘时整份覆盖。
     settings: settings::Settings,
+    /// 右栏播放队列的数据源(与 view 一一对应,只是字段更少)。
+    queue_model: Rc<VecModel<QueueRow>>,
 }
 
 impl AppState {
@@ -195,6 +197,7 @@ fn main() -> anyhow::Result<()> {
     let mut saved = settings::load();
     saved.volume = saved.volume.clamp(0.0, 1.0);
 
+    let queue_model: Rc<VecModel<QueueRow>> = Rc::new(VecModel::default());
     let mut state = AppState {
         lib,
         all,
@@ -219,6 +222,7 @@ fn main() -> anyhow::Result<()> {
         playlist_source: String::new(),
         settings_dirty: false,
         settings: saved,
+        queue_model: queue_model.clone(),
     };
     state.rebuild_view();
     let backend = state.engine.backend_name();
@@ -228,6 +232,7 @@ fn main() -> anyhow::Result<()> {
     let mini = MiniWindow::new()?;
     let model: SharedModel = Rc::new(VecModel::<TrackRow>::default());
     ui.set_tracks(ModelRc::from(model.clone()));
+    ui.set_queue_rows(ModelRc::from(queue_model.clone()));
     let lyric_model: Rc<VecModel<LyricLine>> = Rc::new(VecModel::default());
     ui.set_lyric_lines(ModelRc::from(lyric_model.clone()));
     let st: SharedState = Rc::new(RefCell::new(state));
@@ -690,6 +695,94 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
+    // 右栏队列:点行播放
+    {
+        let st = st.clone();
+        let model = model.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_queue_play(move |idx| {
+            play_at(&st, &ui_weak, &model, idx as usize, true);
+        });
+    }
+
+    // 右栏队列:清空(停播 + 队列腾空,与"切页重建队列"同一套收尾)
+    {
+        let st = st.clone();
+        let model = model.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_queue_clear(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            {
+                let mut s = st.borrow_mut();
+                s.engine.stop();
+                s.queue.set_items(Vec::new());
+                s.lyrics = None;
+                s.lyric_source.clear();
+                s.lyric_version += 1;
+                s.lyric_mark = None;
+                s.cover = None;
+            }
+            ui.set_playing(false);
+            ui.set_progress(0.0);
+            ui.set_position_text("0:00".into());
+            ui.set_duration_text("0:00".into());
+            ui.set_now_title("未在播放".into());
+            ui.set_now_subtitle("".into());
+            ui.set_now_album("".into());
+            ui.set_has_cover(false);
+            ui.set_lyric_lines(ModelRc::from(Rc::new(VecModel::<LyricLine>::default())));
+            ui.set_lyric_source("".into());
+            refresh_list(&st, &model);
+            ui.set_status_text("播放队列已清空".into());
+        });
+    }
+
+    // 右栏队列:随机排序(切随机标志,同时决定下一首是不是乱序)
+    {
+        let st = st.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_queue_shuffle(move || {
+            let on = {
+                let mut s = st.borrow_mut();
+                let on = !s.queue.shuffle();
+                s.queue.set_shuffle(on);
+                on
+            };
+            if let Some(ui) = ui_weak.upgrade() {
+                ui.set_shuffle_on(on);
+                ui.set_status_text(
+                    if on { "随机播放已开启" } else { "随机播放已关闭" }.into(),
+                );
+            }
+        });
+    }
+
+    // 「编辑歌词」:有同名 .lrc 就用系统默认程序打开;没有就提示怎么取词。
+    {
+        let st = st.clone();
+        let ui_weak = ui.as_weak();
+        ui.on_open_lyrics(move || {
+            let Some(ui) = ui_weak.upgrade() else { return };
+            let track = st.borrow().current_track().map(|t| t.path.clone());
+            let Some(path) = track else {
+                ui.set_status_text("先播一首,再编辑它的歌词".into());
+                return;
+            };
+            let lrc = path.with_extension("lrc");
+            if !lrc.exists() {
+                ui.set_status_text(format!("没有同名歌词文件:{}", lrc.display()).into());
+                return;
+            }
+            match open_with_default(&lrc) {
+                Ok(()) => ui.set_status_text(format!("已打开歌词:{}", lrc.display()).into()),
+                Err(err) => ui.set_status_text(format!("打开失败:{err}").into()),
+            }
+        });
+    }
+
+    // 启动时把随机状态同步给界面(设置里没存,但队列默认顺序)
+    ui.set_shuffle_on(false);
+
     {
         let st = st.clone();
         let model = model.clone();
@@ -986,6 +1079,7 @@ fn main() -> anyhow::Result<()> {
                     ui.set_position_text("0:00".into());
                     ui.set_now_title("未在播放".into());
                     ui.set_now_subtitle("".into());
+                    ui.set_now_album("".into());
                 }
             }
         });
@@ -1017,6 +1111,12 @@ fn main() -> anyhow::Result<()> {
 fn play_at(st: &SharedState, ui_weak: &slint::Weak<MainWindow>, model: &SharedModel, idx: usize, autoplay: bool) {
     let loaded = {
         let mut s = st.borrow_mut();
+        // 队列被「清空」过之后再点曲目,先把队列按当前页重灌一遍,
+        // 否则歌在放、右栏却还是"队列为空",下一首也没得推。
+        if s.queue.len() != s.view.len() {
+            let items = s.view.clone();
+            s.queue.set_items(items);
+        }
         if s.queue.current_index() != Some(idx) {
             s.queue.set_current(idx);
         }
@@ -1062,6 +1162,9 @@ fn play_at(st: &SharedState, ui_weak: &slint::Weak<MainWindow>, model: &SharedMo
     if let Some(ui) = ui_weak.upgrade() {
         ui.set_now_title(track.title.clone().into());
         ui.set_now_subtitle(track.subtitle().into());
+        ui.set_now_album(
+            if track.album.is_empty() { "未知专辑".to_string() } else { format!("《{}》", track.album) }.into(),
+        );
         ui.set_playing(playing);
         ui.set_progress(0.0);
         ui.set_duration_text(track.duration_text().into());
@@ -1148,6 +1251,24 @@ fn sync_mini(st: &SharedState, mini: &MiniWindow, ui: &MainWindow) {
     let _ = ui;
 }
 
+/// 用系统默认程序打开一个文件(Windows 用 `cmd /c start`,其它平台 `xdg-open`)。
+/// 只在「编辑歌词」里用,失败就把错误交给调用方显示到状态栏。
+fn open_with_default(path: &Path) -> std::io::Result<()> {
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("cmd");
+        c.arg("/C").arg("start").arg("").arg(path);
+        c
+    };
+    #[cfg(not(windows))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(path);
+        c
+    };
+    cmd.spawn().map(|_| ())
+}
+
 /// 封面缓存目录:`~/.cache/mu/artwork`。
 fn cover_cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("MU_ARTWORK_CACHE") {
@@ -1180,7 +1301,26 @@ fn rows_of(st: &SharedState) -> Vec<TrackRow> {
             idx: i as i32,
             title: t.title.clone().into(),
             subtitle: t.subtitle().into(),
+            artist: if t.artist.is_empty() { "未知艺人".to_string() } else { t.artist.clone() }.into(),
+            album: if t.album.is_empty() { "未知专辑".to_string() } else { t.album.clone() }.into(),
             duration: t.duration_text().into(),
+            playing: cur == Some(i),
+        })
+        .collect()
+}
+
+/// 右栏播放队列的行:只带标题/艺人,够窄栏用。
+fn queue_rows_of(st: &SharedState) -> Vec<QueueRow> {
+    let s = st.borrow();
+    let cur = s.queue.current_index();
+    s.queue
+        .items()
+        .iter()
+        .enumerate()
+        .map(|(i, t)| QueueRow {
+            idx: i as i32,
+            title: t.title.clone().into(),
+            artist: if t.artist.is_empty() { "未知艺人".to_string() } else { t.artist.clone() }.into(),
             playing: cur == Some(i),
         })
         .collect()
@@ -1188,6 +1328,9 @@ fn rows_of(st: &SharedState) -> Vec<TrackRow> {
 
 fn refresh_list(st: &SharedState, model: &SharedModel) {
     model.set_vec(rows_of(st));
+    // 右栏队列与曲目表共用同一份 view,一起刷新,免得两处不同步。
+    let qrows = queue_rows_of(st);
+    st.borrow().queue_model.set_vec(qrows);
 }
 
 /// 重建配色面板的 15 张卡(只有 active 会变,但 Slint 不支持原地改元素,

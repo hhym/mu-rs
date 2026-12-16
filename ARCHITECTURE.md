@@ -214,10 +214,35 @@ v0.1.0 的 Windows 包是手工编、手工传的:改一次代码要在 Windows 
 1. `app.slint` 的根元素写死 `width: 1080px; height: 700px`,根元素尺寸于是变成 `min == max == preferred`,窗口既拖不动大小,`window().set_size()` 也会被布局立刻夹回默认值;
 2. `set_size()` 在窗口显示之前调用,首帧布局会再覆盖一次。
 
-所以根元素改成 `preferred-width/height` + 下限 `min-width: 760px; min-height: 480px`,尺寸恢复挪到 `ui.show()` 之后、`ui.run()` 之前。实测 `window=1200x820` → 启动即 1200×820,关掉再开仍是 1200×820。
+所以根元素改成 `preferred-width/height` + 下限(`0.2.0` 起为 `min-width: 1000px; min-height: 600px`),尺寸恢复挪到 `ui.show()` 之后、`ui.run()` 之前。实测 `window=1200x820` → 启动即 1200×820,关掉再开仍是 1200×820。
 
 > 单测跑在 Linux 上验不到这两处,回归只能靠真机;`db_path_is_user_scoped()` 用 `cfg` 分支分别断言"和配置目录同层"(Windows)与"末级目录叫 `mu`"(其它平台)。
 
+### 3.20 三栏布局:队列从"页面"变成"常驻侧栏"
+
+`0.2.0` 按目标草图重排了主窗口,结构从「侧栏 | 曲目表 | 详情+歌词竖栏」变成:
+
+```
+侧栏(190) | 中央列:曲目表(stretch) + 正在播放卡(268) / 歌词卡(preferred 210,min 120) | 队列栏(272)
+```
+
+几处踩到的 Slint 细节值得记下来:
+
+- **可见性不进布局**这件事要分开看:卡和队列栏是用 `visible: root.width >= 940px / 1000px` 让位的,
+  而不是把 `width` 绑定到 `root.width` —— 后者会构成 `Rectangle.width -> Layout -> root -> Rectangle.width`
+  的绑定环(Slint 会给 deprecation 警告,运行时可能 panic)。
+- **flex 项必须有 `horizontal-stretch`**:曲目行的标题原来是包在 `VerticalLayout` 里的,换成一整行之后
+  忘了给 `Text` 加 `horizontal-stretch: 1`,标题就退化成"…"(Text 只拿最小宽度)。同理中央列本身也要
+  `horizontal-stretch: 1`,否则整列按首选宽度排,右边留一条谁都不认领的空白。
+- **矮窗口先压歌词,别挤掉播放条**:歌词卡用 `preferred-height: 210px; min-height: 120px`,两个 `ScrollView`
+  加 `min-height: 0`,中央 `VerticalLayout` 也 `min-height: 0`,这样窗口往下缩时被压缩的是可滚动区。
+- 队列栏的"N 首待播"直接在 Slint 里由模型长度派生(`property <string> queue-note: "\{root.queue-rows.length} 首待播"`),
+  不再让 Rust 同步第二份数字。
+
+队列本身仍是 `mu-core` 的 `Queue`(顺序 / 列表循环 / 单曲循环 / 随机),侧栏只是它的一个视图:
+`清空` 调 `queue.set_items(vec![])` 并 `engine.stop()`,`随机排序` 翻 `queue.set_shuffle()`。
+`play_at()` 里补了一句"队列长度和当前页不一致就先按当前页重灌",否则清空后点曲目会出现
+"歌在放、队列为空、下一首没得推"。
 
 ---
 

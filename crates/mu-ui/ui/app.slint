@@ -19,8 +19,20 @@ export struct ThemeItem {
 export struct TrackRow {
     idx: int,
     title: string,
+    /// 副标题(艺人 · 专辑),窄窗口下只显示这一行。
     subtitle: string,
+    artist: string,
+    album: string,
     duration: string,
+    playing: bool,
+}
+
+// 右侧播放队列的一行。
+export struct QueueRow {
+    /// 队列内下标,点击时据此定位。
+    idx: int,
+    title: string,
+    artist: string,
     playing: bool,
 }
 
@@ -399,10 +411,11 @@ export component MainWindow inherits Window {
     title: "μ · Mu";
     // 只给"首选尺寸"和下限,不写死 width/height:写死之后根元素的 min==max==preferred,
     // 窗口既不能被拖动改大小,set_size() 也会被立刻夹回去(重启后尺寸记不住就是这个原因)。
-    preferred-width: 1080px;
-    preferred-height: 700px;
-    min-width: 760px;
-    min-height: 480px;
+    preferred-width: 1360px;
+    preferred-height: 820px;
+    // 三栏(曲目表 + 播放卡 + 队列)是给宽屏排的,窗口再窄就排不下了
+    min-width: 1000px;
+    min-height: 600px;
     background: Theme.bg;
     forward-focus: keys;
 
@@ -439,6 +452,12 @@ export component MainWindow inherits Window {
     }
 
     in property <[TrackRow]> tracks;
+    // 右栏播放队列(与当前页的曲目一一对应)
+    in-out property <[QueueRow]> queue-rows;
+    // 队列栏头部的"N 首待播"直接由模型长度派生,不用 Rust 再同步一次。
+    property <string> queue-note: "\{root.queue-rows.length} 首待播";
+    in property <bool> shuffle-on: false;
+    in property <string> now-album: "";
     in property <[LyricLine]> lyric-lines;
     in property <string> lyric-source: "";
     in property <image> cover;
@@ -458,6 +477,12 @@ export component MainWindow inherits Window {
     callback scan(string);
     callback search(string);
     callback play-index(int);
+    // 右栏队列:点行播放 / 清空 / 切换随机
+    callback queue-play(int);
+    callback queue-clear();
+    callback queue-shuffle();
+    // 歌词卡右上角「编辑歌词」
+    callback open-lyrics();
     callback toggle-play();
     callback next-track();
     callback prev-track();
@@ -637,163 +662,341 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 曲目表
-            Rectangle {
-                background: Theme.surface;
+            // ── 中央区:上半 = 曲目表 + 正在播放卡,下半 = 歌词卡 ──
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 12px;
+                padding: 12px;
+                min-height: 0px;
 
-                VerticalLayout {
-                    spacing: 0px;
+                HorizontalLayout {
+                    spacing: 12px;
+                    vertical-stretch: 1;
 
-                    // 播放列表页的导入/导出条,其它页不占高度。
+                    // 曲目表
                     Rectangle {
-                        height: root.page == "播放列表" ? 46px : 0px;
+                        horizontal-stretch: 1;
+                        border-radius: 10px;
                         clip: true;
-                        background: Theme.surface_alt;
-
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 18px;
-                            spacing: 10px;
-
-                            Rectangle {
-                                horizontal-stretch: 1;
-
-                                MuInput {
-                                    placeholder: "播放列表文件:m3u / m3u8 / xspf / wpl / xml / ttpl";
-                                    text <=> root.playlist-path;
-                                }
-                            }
-                            MuButton {
-                                width: 72px;
-                                text: "导入";
-                                clicked => { root.load-playlist(root.playlist-path); }
-                            }
-                            MuButton {
-                                width: 96px;
-                                text: "导出 m3u8";
-                                clicked => { root.export-playlist(root.playlist-path); }
-                            }
-                        }
-                    }
-
-                    // 页标题 + 统计(播放列表/队列页才有信息量)
-                    Rectangle {
-                        visible: root.playlist-note != "";
-                        height: 26px;
                         background: Theme.surface;
 
-                        Text {
-                            x: 16px;
-                            vertical-alignment: center;
-                            text: root.playlist-note;
-                            color: Theme.text_faint;
-                            font-size: 11px;
-                        }
-                    }
-
-                    Rectangle {
-                        height: 34px;
-                        background: Theme.surface_alt;
-
-                        HorizontalLayout {
-                            padding-left: 16px;
-                            padding-right: 18px;
-                            spacing: 12px;
-
-                            Text {
-                                text: "#";
-                                color: Theme.text_faint;
-                                font-size: 11px;
-                                width: 28px;
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                text: "标题";
-                                color: Theme.text_faint;
-                                font-size: 11px;
-                                vertical-alignment: center;
-                                horizontal-stretch: 1;
-                            }
-                            Text {
-                                text: "时长";
-                                color: Theme.text_faint;
-                                font-size: 11px;
-                                width: 56px;
-                                horizontal-alignment: right;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-
-                    ScrollView {
                         VerticalLayout {
-                            for row in root.tracks : Rectangle {
-                                height: 46px;
-                                background: row.playing ? Theme.selection : (ta.has-hover ? Theme.row_hover : transparent);
+                            spacing: 0px;
+
+                            // 播放列表页的导入/导出条,其它页不占高度。
+                            Rectangle {
+                                height: root.page == "播放列表" ? 46px : 0px;
+                                clip: true;
+                                background: Theme.surface_alt;
 
                                 HorizontalLayout {
-                                    padding-left: 16px;
-                                    padding-right: 18px;
-                                    spacing: 12px;
+                                    padding-left: 12px;
+                                    padding-right: 12px;
+                                    spacing: 8px;
 
-                                    Text {
-                                        text: "\{row.idx + 1}";
-                                        color: row.playing ? Theme.primary : Theme.text_faint;
-                                        font-size: 11px;
-                                        width: 28px;
-                                        vertical-alignment: center;
-                                    }
+                                    Rectangle {
+                                        horizontal-stretch: 1;
 
-                                    VerticalLayout {
-                                        spacing: 1px;
-                                        alignment: center;
-
-                                        Text {
-                                            text: row.title;
-                                            color: row.playing ? Theme.primary : Theme.text;
-                                            font-size: 13px;
-                                            overflow: elide;
-                                        }
-                                        Text {
-                                            text: row.subtitle;
-                                            color: Theme.text_faint;
-                                            font-size: 11px;
-                                            overflow: elide;
+                                        MuInput {
+                                            placeholder: "播放列表文件:m3u / m3u8 / xspf / wpl / xml / ttpl";
+                                            text <=> root.playlist-path;
                                         }
                                     }
+                                    MuButton {
+                                        width: 64px;
+                                        text: "导入";
+                                        clicked => { root.load-playlist(root.playlist-path); }
+                                    }
+                                    MuButton {
+                                        width: 88px;
+                                        text: "导出";
+                                        clicked => { root.export-playlist(root.playlist-path); }
+                                    }
+                                }
+                            }
+
+                            // 页标题 + 统计(播放列表/队列页才有信息量)
+                            Rectangle {
+                                visible: root.playlist-note != "";
+                                height: 26px;
+                                background: Theme.surface;
+
+                                Text {
+                                    x: 14px;
+                                    vertical-alignment: center;
+                                    text: root.playlist-note;
+                                    color: Theme.text_faint;
+                                    font-size: 11px;
+                                }
+                            }
+
+                            // 表头
+                            Rectangle {
+                                height: 32px;
+                                background: Theme.surface_alt;
+
+                                HorizontalLayout {
+                                    padding-left: 14px;
+                                    padding-right: 14px;
+                                    spacing: 10px;
 
                                     Text {
-                                        text: row.duration;
+                                        text: "#";
                                         color: Theme.text_faint;
                                         font-size: 11px;
-                                        width: 56px;
+                                        width: 24px;
+                                        vertical-alignment: center;
+                                    }
+                                    Text {
+                                        text: "标题";
+                                        color: Theme.text_faint;
+                                        font-size: 11px;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                    }
+                                    Text {
+                                        text: "艺术家";
+                                        visible: root.width >= 1040px;
+                                        color: Theme.text_faint;
+                                        font-size: 11px;
+                                        width: 104px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "专辑";
+                                        visible: root.width >= 1160px;
+                                        color: Theme.text_faint;
+                                        font-size: 11px;
+                                        width: 104px;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: "时长";
+                                        color: Theme.text_faint;
+                                        font-size: 11px;
+                                        width: 48px;
                                         horizontal-alignment: right;
                                         vertical-alignment: center;
                                     }
                                 }
+                            }
 
-                                ta := TouchArea {
-                                    clicked => {
-                                        root.play-index(row.idx);
-                                        keys.focus();
+                            ScrollView {
+                                min-height: 0px;
+
+                                VerticalLayout {
+                                    for row in root.tracks : Rectangle {
+                                        height: 44px;
+                                        background: row.playing ? Theme.selection : (ta.has-hover ? Theme.row_hover : transparent);
+
+                                        HorizontalLayout {
+                                            padding-left: 14px;
+                                            padding-right: 14px;
+                                            spacing: 10px;
+
+                                            Text {
+                                                text: "\{row.idx + 1}";
+                                                color: row.playing ? Theme.primary : Theme.text_faint;
+                                                font-size: 11px;
+                                                width: 24px;
+                                                vertical-alignment: center;
+                                            }
+
+                                            Text {
+                                                text: row.title;
+                                                color: row.playing ? Theme.primary : Theme.text;
+                                                font-size: 13px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                                horizontal-stretch: 1;
+                                            }
+
+                                            Text {
+                                                text: row.artist;
+                                                visible: root.width >= 1040px;
+                                                color: Theme.text_muted;
+                                                font-size: 11px;
+                                                width: 104px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: row.album;
+                                                visible: root.width >= 1160px;
+                                                color: Theme.text_muted;
+                                                font-size: 11px;
+                                                width: 104px;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            Text {
+                                                text: row.duration;
+                                                color: Theme.text_faint;
+                                                font-size: 11px;
+                                                width: 48px;
+                                                horizontal-alignment: right;
+                                                vertical-alignment: center;
+                                            }
+                                        }
+
+                                        ta := TouchArea {
+                                            clicked => {
+                                                root.play-index(row.idx);
+                                                keys.focus();
+                                            }
+                                        }
+                                    }
+
+                                    Rectangle {
+                                        visible: root.tracks.length == 0;
+                                        height: 140px;
+
+                                        Text {
+                                            text: root.page == "曲库"
+                                                ? "曲库为空 —— 在上方输入音乐目录后点“扫描”"
+                                                : (root.page == "播放列表"
+                                                    ? "填一个播放列表文件路径,点“导入” —— 支持 m3u/m3u8/xspf/wpl/iTunes xml/ttpl"
+                                                    : "队列是空的,从曲库里点一首开始播");
+                                            color: Theme.text_faint;
+                                            font-size: 12px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    // 正在播放卡:大封面 + 标题 + 艺人 + 专辑
+                    // 窗口太窄时整张卡让位(Slint 的布局会跳过不可见元素,不会留空档)
+                    Rectangle {
+                        visible: root.width >= 940px;
+                        width: 268px;
+                        clip: true;
+                        border-radius: 10px;
+                        background: Theme.surface;
+
+                        VerticalLayout {
+                            padding: 16px;
+                            spacing: 3px;
 
                             Rectangle {
-                                visible: root.tracks.length == 0;
-                                height: 140px;
+                                height: 236px;
+                                border-radius: 10px;
+                                clip: true;
+                                background: Theme.surface_alt;
+
+                                Image {
+                                    visible: root.has-cover;
+                                    source: root.cover;
+                                    width: 100%;
+                                    height: 100%;
+                                    image-fit: ImageFit.cover;
+                                }
 
                                 Text {
-                                    text: root.page == "曲库"
-                                        ? "曲库为空 —— 在上方输入音乐目录后点“扫描”"
-                                        : (root.page == "播放列表"
-                                            ? "填一个播放列表文件路径,点“导入” —— 支持 m3u/m3u8/xspf/wpl/iTunes xml/ttpl"
-                                            : "队列是空的,从曲库里点一首开始播");
+                                    visible: !root.has-cover;
+                                    text: "μ";
+                                    color: Theme.border_strong;
+                                    font-size: 46px;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                            }
+
+                            Rectangle { height: 10px; }
+
+                            Text {
+                                text: "正在播放";
+                                color: Theme.text_faint;
+                                font-size: 10px;
+                            }
+                            Text {
+                                text: root.now-title;
+                                color: Theme.text;
+                                font-size: 16px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.now-subtitle;
+                                color: Theme.text_muted;
+                                font-size: 12px;
+                                overflow: elide;
+                            }
+                            Text {
+                                text: root.now-album;
+                                color: Theme.text_faint;
+                                font-size: 11px;
+                                overflow: elide;
+                            }
+
+                            Rectangle { vertical-stretch: 1; }
+                        }
+                    }
+                }
+
+                // 歌词卡:横跨中间区,右上角「编辑歌词」
+                Rectangle {
+                    preferred-height: 210px;
+                    min-height: 120px;
+                    border-radius: 10px;
+                    clip: true;
+                    background: Theme.surface;
+
+                    VerticalLayout {
+                        padding-top: 12px;
+                        padding-bottom: 10px;
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            spacing: 10px;
+
+                            Text {
+                                text: "歌词";
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+
+                                Text {
+                                    text: root.lyric-source;
+                                    color: Theme.text_faint;
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                            }
+                            MuGhostButton {
+                                text: "编辑歌词";
+                                clicked => { root.open-lyrics(); }
+                            }
+                        }
+
+                        ScrollView {
+                            VerticalLayout {
+                                spacing: 8px;
+
+                                for line in root.lyric-lines : Text {
+                                    text: line.text;
+                                    color: line.active ? Theme.primary : Theme.text_faint;
+                                    font-size: line.active ? 14px : 12px;
+                                    horizontal-alignment: center;
+                                    wrap: word-wrap;
+                                }
+
+                                Text {
+                                    visible: root.lyric-lines.length == 0;
+                                    text: "暂无歌词 —— 播放一首曲目后自动匹配本地 .lrc 或在线歌词";
                                     color: Theme.text_faint;
                                     font-size: 12px;
                                     horizontal-alignment: center;
-                                    vertical-alignment: center;
                                 }
                             }
                         }
@@ -801,70 +1004,142 @@ export component MainWindow inherits Window {
                 }
             }
 
-            // 详情/歌词面板:封面或歌词都没有时宽度收成 0,不占位。
+            // ── 右侧:播放队列 ─────────────────────────────────
             Rectangle {
-                width: (root.has-cover || root.lyric-lines.length > 0) ? 330px : 0px;
+                visible: root.width >= 1000px;
+                width: 272px;
                 clip: true;
-                background: Theme.surface;
+                background: Theme.surface_deep;
 
                 VerticalLayout {
-                    padding: 18px;
-                    spacing: 4px;
+                    spacing: 2px;
+                    padding: 12px;
 
-                    Rectangle {
-                        height: 180px;
-                        border-radius: 12px;
-                        clip: true;
-                        background: Theme.surface_alt;
-
-                        Image {
-                            visible: root.has-cover;
-                            source: root.cover;
-                            width: 100%;
-                            height: 100%;
-                            image-fit: ImageFit.cover;
-                        }
+                    HorizontalLayout {
+                        spacing: 6px;
 
                         Text {
-                            visible: !root.has-cover;
-                            text: "μ";
-                            color: Theme.border_strong;
-                            font-size: 42px;
-                            horizontal-alignment: center;
+                            text: "‹";
+                            color: Theme.text_muted;
+                            font-size: 16px;
+                            vertical-alignment: center;
+
+                            ta-back := TouchArea {
+                                clicked => { root.goto("曲库"); }
+                            }
+                        }
+                        Text {
+                            text: "播放队列";
+                            color: Theme.text;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            horizontal-stretch: 1;
+                        }
+                        Text {
+                            text: root.queue-note;
+                            color: Theme.text_faint;
+                            font-size: 11px;
                             vertical-alignment: center;
                         }
                     }
 
-                    Rectangle { height: 12px; }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        height: 28px;
 
-                    Text {
-                        text: "歌词";
-                        color: Theme.text;
-                        font-size: 13px;
-                    }
-                    Text {
-                        text: root.lyric-source;
-                        color: Theme.text_faint;
-                        font-size: 11px;
-                        overflow: elide;
-                    }
+                        Text {
+                            text: "清空";
+                            color: Theme.text_muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
 
-                    Rectangle { height: 12px; }
-                    Rectangle { vertical-stretch: 1; }
+                            ta-clear := TouchArea {
+                                clicked => { root.queue-clear(); }
+                            }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text {
+                            text: root.shuffle-on ? "顺序播放" : "随机排序";
+                            color: root.shuffle-on ? Theme.primary : Theme.text_muted;
+                            font-size: 11px;
+                            vertical-alignment: center;
 
-                    VerticalLayout {
-                        spacing: 12px;
-
-                        for line in root.lyric-lines : Text {
-                            text: line.text;
-                            color: line.active ? Theme.primary : Theme.text_faint;
-                            font-size: line.active ? 15px : 13px;
-                            horizontal-alignment: center;
-                            wrap: word-wrap;
+                            ta-shuffle := TouchArea {
+                                clicked => { root.queue-shuffle(); }
+                            }
                         }
                     }
 
-                    Rectangle { vertical-stretch: 1; }
+                    ScrollView {
+                        min-height: 0px;
+
+                        VerticalLayout {
+                            spacing: 2px;
+
+                            for q in root.queue-rows : Rectangle {
+                                height: 46px;
+                                border-radius: 6px;
+                                background: q.playing ? Theme.selection : (taq.has-hover ? Theme.row_hover : transparent);
+
+                                HorizontalLayout {
+                                    padding-left: 6px;
+                                    padding-right: 6px;
+                                    spacing: 8px;
+
+                                    Rectangle {
+                                        width: 34px;
+                                        height: 34px;
+                                        border-radius: 6px;
+                                        clip: true;
+                                        background: Theme.surface_alt;
+
+                                        Text {
+                                            text: "μ";
+                                            color: Theme.text_faint;
+                                            font-size: 14px;
+                                            horizontal-alignment: center;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+
+                                    VerticalLayout {
+                                        spacing: 1px;
+                                        alignment: center;
+
+                                        Text {
+                                            text: q.title;
+                                            color: q.playing ? Theme.primary : Theme.text;
+                                            font-size: 12px;
+                                            overflow: elide;
+                                        }
+                                        Text {
+                                            text: q.artist;
+                                            color: Theme.text_faint;
+                                            font-size: 10px;
+                                            overflow: elide;
+                                        }
+                                    }
+
+                                    Rectangle { width: 18px; }
+                                }
+
+                                taq := TouchArea {
+                                    clicked => {
+                                        root.queue-play(q.idx);
+                                        keys.focus();
+                                    }
+                                }
+                            }
+
+                            Text {
+                                visible: root.queue-rows.length == 0;
+                                text: "队列为空";
+                                color: Theme.text_faint;
+                                font-size: 11px;
+                                horizontal-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
         }
