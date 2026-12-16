@@ -232,14 +232,12 @@ fn main() -> anyhow::Result<()> {
     ui.set_lyric_lines(ModelRc::from(lyric_model.clone()));
     let st: SharedState = Rc::new(RefCell::new(state));
 
-    // 上次的音量、扫描目录、窗口尺寸在建完窗口后立刻回填,免得先闪一下默认值。
+    // 上次的音量与扫描目录在建完窗口后立刻回填,免得先闪一下默认值。
+    // 窗口尺寸不能在这里改:窗口还没显示,首帧会按 app.slint 里的默认尺寸重新布局并覆盖它。
     {
         let s = st.borrow();
         ui.set_volume(s.volume);
         ui.set_scan_path(s.settings.scan_path.clone().into());
-        if let Some((w, h)) = s.settings.window {
-            ui.window().set_size(slint::PhysicalSize::new(w, h));
-        }
     }
     refresh_list(&st, &model);
     ui.set_status_text(status_line(&st.borrow()).into());
@@ -993,6 +991,12 @@ fn main() -> anyhow::Result<()> {
         });
     }
 
+    // 窗口尺寸要在窗口真正显示之后再改:建完窗口立刻 set_size 会被首帧布局覆盖回去
+    // (Windows 上实测必现——重启后永远回到 1080×700)。
+    if let Some((w, h)) = st.borrow().settings.window {
+        ui.show()?;
+        ui.window().set_size(slint::PhysicalSize::new(w, h));
+    }
     ui.run()?;
 
     // 关窗之后把窗口尺寸和当前音量记下来,下次原样恢复。
@@ -1249,12 +1253,24 @@ fn arg_value(args: &[String], key: &str) -> Option<String> {
         .and_then(|i| args.get(i + 1).cloned())
 }
 
+/// 曲库文件位置:Windows 放 `%APPDATA%\mu\library.db`(与 settings.ini / theme.txt 同目录),
+/// 其它平台沿用 XDG 习惯。
+///
+/// Windows 上没有 `HOME` / `XDG_DATA_HOME`,老写法会回落到 `"./"` —— 曲库跟着当前工作目录走:
+/// 换个目录启动就是空曲库,双开还会锁在同一个库里报 "database is locked"。
 fn default_db_path() -> PathBuf {
-    let base = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("mu").join("library.db")
+    #[cfg(windows)]
+    {
+        crate::theme::config_path().with_file_name("library.db")
+    }
+    #[cfg(not(windows))]
+    {
+        let base = std::env::var_os("XDG_DATA_HOME")
+            .map(PathBuf::from)
+            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("mu").join("library.db")
+    }
 }
 
 /// 无头模式:验证"扫描 → 落库 → 检索"整条链路。
@@ -1363,4 +1379,21 @@ fn run_cli(db: &Path, scan: Option<PathBuf>, args: &[String]) -> anyhow::Result<
     }
     let _ = std::io::stdout().write_all(out.as_bytes());
     Ok(())
+}
+
+#[cfg(test)]
+mod db_path_tests {
+    use super::default_db_path;
+
+    /// 曲库文件必须落在"用户配置目录"里,而不是跟着当前工作目录走。
+    #[test]
+    fn db_path_is_user_scoped() {
+        let p = default_db_path();
+        assert_eq!(p.file_name().unwrap(), "library.db");
+        let dir = p.parent().unwrap();
+        #[cfg(windows)]
+        assert_eq!(dir, crate::theme::config_path().parent().unwrap());
+        #[cfg(not(windows))]
+        assert_eq!(dir.file_name().unwrap(), "mu");
+    }
 }

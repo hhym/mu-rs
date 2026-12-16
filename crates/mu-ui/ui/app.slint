@@ -397,8 +397,12 @@ export struct LyricLine {
 
 export component MainWindow inherits Window {
     title: "μ · Mu";
-    width: 1080px;
-    height: 700px;
+    // 只给"首选尺寸"和下限,不写死 width/height:写死之后根元素的 min==max==preferred,
+    // 窗口既不能被拖动改大小,set_size() 也会被立刻夹回去(重启后尺寸记不住就是这个原因)。
+    preferred-width: 1080px;
+    preferred-height: 700px;
+    min-width: 760px;
+    min-height: 480px;
     background: Theme.bg;
     forward-focus: keys;
 

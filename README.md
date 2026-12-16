@@ -77,6 +77,9 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 | --- | --- |
 | `theme.txt` | 只存配色名,如 `午夜紫灰` |
 | `settings.ini` | `volume=` / `scan_path=` / `window=宽x高`,删掉某一行就回到默认值 |
+| `library.db` | 曲库(SQLite)。Windows 上就放在这个目录里;其它平台按 XDG 放在 `~/.local/share/mu/library.db` |
+
+> 想换曲库位置:命令行加 `--db <路径>`。0.1.2 及更早的 Windows 版会把 `library.db` 建在**启动时的工作目录**下(`mu\library.db`),升级后想带走旧曲库,把它挪到 `%APPDATA%\mu\` 即可。
 
 ## 下载
 

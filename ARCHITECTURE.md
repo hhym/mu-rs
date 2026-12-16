@@ -203,6 +203,22 @@ v0.1.0 的 Windows 包是手工编、手工传的:改一次代码要在 Windows 
 修法两层:用 `advance().is_some()` 决定要不要往下走;队尾时调用 `engine.stop()` 把状态真的落到 `Idle`。顺带发现 `sink.empty()` 在音源刚接上时会短暂为真,tick 200ms 很容易撞上,于是加 800ms 宽限再认定"播完"。
 
 
+### 3.19 Windows:曲库路径与窗口尺寸
+
+两处只在 Windows 上才发作的问题,都是"用 Linux 的默认值去推 Windows"造成的。
+
+**曲库路径。** `default_db_path()` 只认 `XDG_DATA_HOME` / `HOME`,这两个变量在 Windows 上通常都不存在,`unwrap_or_else(|| PathBuf::from("."))` 就把库放到了**当前工作目录**:从资源管理器双击、从终端、从快捷方式启动,拿到的可能是三个不同的空库;同一目录下再开一个实例,还会撞上 `database is locked`。现在 `cfg(windows)` 分支直接取 `theme::config_path().with_file_name("library.db")`,即 `%APPDATA%\mu\library.db`,与 `settings.ini`、`theme.txt` 同目录;其它平台仍走 XDG。
+
+**窗口尺寸记不住。** 两层原因:
+
+1. `app.slint` 的根元素写死 `width: 1080px; height: 700px`,根元素尺寸于是变成 `min == max == preferred`,窗口既拖不动大小,`window().set_size()` 也会被布局立刻夹回默认值;
+2. `set_size()` 在窗口显示之前调用,首帧布局会再覆盖一次。
+
+所以根元素改成 `preferred-width/height` + 下限 `min-width: 760px; min-height: 480px`,尺寸恢复挪到 `ui.show()` 之后、`ui.run()` 之前。实测 `window=1200x820` → 启动即 1200×820,关掉再开仍是 1200×820。
+
+> 单测跑在 Linux 上验不到这两处,回归只能靠真机;`db_path_is_user_scoped()` 用 `cfg` 分支分别断言"和配置目录同层"(Windows)与"末级目录叫 `mu`"(其它平台)。
+
+
 ---
 
 ## 4. 线程与事件模型
@@ -280,8 +296,8 @@ cargo build --workspace          # 构建
 cargo test -p mu-core            # 39 个领域单测
 cargo test -p mu-lyrics          # 11 个取词/缓存单测
 cargo test -p mu-playback        # 7 个解码/引擎单测(含 2 个 seek 回归)
-cargo test -p mu-ui              # 12 个配色 + 设置单测
-cargo test                       # 合计 69 个
+cargo test -p mu-ui              # 13 个配色 + 设置 + 库路径单测
+cargo test                       # 合计 70 个
 cargo run -p mu-ui -- --cli --scan ./samples --db /tmp/mu.db   # 无头验证索引链路
 cargo run -p mu-ui               # 图形界面
 ```

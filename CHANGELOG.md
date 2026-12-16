@@ -3,6 +3,22 @@
 版本号跟 `Cargo.toml` 的 `[workspace.package] version` 一致,打 tag `vX.Y.Z` 即触发
 `.github/workflows/release.yml` 自动构建并挂资产;release 说明直接取本文件对应小节。
 
+## [0.1.3] - 2026-12-16
+
+Windows 真机验收翻出来的两个"只在 Windows 上不对"的问题。
+
+### 修复
+
+- **曲库跟着当前工作目录跑**(Windows):`default_db_path()` 只认 `XDG_DATA_HOME` / `HOME`,
+  Windows 上这两个变量通常都没有,于是回落到 `"./"` —— 从哪个目录启动,`mu\library.db` 就建在哪个目录,
+  换个目录启动看到的是空曲库;两个实例还容易锁在同一个库上(`database is locked`)。
+  现在 Windows 落在 `%APPDATA%\mu\library.db`,和 `settings.ini`、`theme.txt` 同目录。
+- **窗口尺寸记不住**(重启后总是回到 1080×700):两个原因叠在一起。一是根元素写死了
+  `width: 1080px; height: 700px`,根元素尺寸变成 min==max,`set_size()` 立刻被夹回去;
+  二是 `set_size()` 在窗口显示前调用,首帧布局会再覆盖一次。现在根元素只给
+  `preferred-width/height` 加下限(760×480),尺寸恢复挪到窗口显示之后执行。
+  实测把 `window=1200x820` 写进 `settings.ini`,启动后窗口就是 1200×820,关掉再开仍是 1200×820。
+
 ## [0.1.2] - 2026-12-16
 
 这一版基本是"把一直坏着、但没人碰到的地方挖出来修掉"。
