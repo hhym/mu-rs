@@ -3,6 +3,14 @@
 [Kreogist Mu](https://github.com/Kreogist/Mu) 的 Rust 重写:一个跨平台音乐库管理器。
 原版是 C++/Qt5 + 五类动态插件;本版把领域能力沉到 `mu-core`,UI 用 Slint 重画。
 
+![主界面 · 午夜紫灰深色主题](docs/screenshots/main-dark.png)
+
+15 套配色都从四个色（主色/背景/文字/点缀）派生出二十来个语义色,深浅两套界面的对比度由 Rust 侧统一算,不在 Slint 里各算一遍。
+
+![主界面 · 薄荷青浅色主题](docs/screenshots/main-mint.png)
+
+> 非官方重写,与 Kreogist Dev Team 无关;原项目版权仍归原作者,本仓库按 GPL-2.0-or-later 分发。
+
 ```
 mu-rs/
 ├── crates/mu-core       领域核心:标签读写、索引、检索、队列、播放列表、LRC(39 个单测)
