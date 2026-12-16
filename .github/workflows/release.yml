@@ -1,0 +1,179 @@
+name: Release
+
+# 打 tag(v*) 即触发:两个平台各自构建 → 打包 → 挂到对应 tag 的 release 上。
+# 目的很朴素:发布不再依赖"某台 Windows 机器手动编一次"。
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "已有的 tag(手动重跑发布时填)"
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: linux x86_64
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-release
+
+      - name: 构建 release
+        run: cargo build --release -p mu-ui
+
+      # ubuntu-22.04 的 glibc 是 2.35,正好是本项目声明的最低版本,打出来的包能覆盖 Ubuntu 22.04+
+      - name: 便携包(可执行文件 + 依赖库)
+        run: |
+          mkdir -p artifacts
+          ./scripts/package-linux-portable.sh target/release/mu dist/linux-portable
+          tar -C dist -czf artifacts/mu-rs-linux-x86_64-portable.tar.gz linux-portable
+
+      - name: 单文件包
+        run: |
+          mkdir -p artifacts/single
+          cp target/release/mu artifacts/single/mu
+          cp README.md LICENSE artifacts/single/
+          (cd artifacts/single && zip -q -9 ../mu-rs-linux-x86_64.zip mu README.md LICENSE)
+
+      - name: 冒烟(干净环境 + 包内库)
+        run: |
+          mkdir -p /tmp/smoke && cd /tmp/smoke
+          # 造一个 1 秒 WAV,验证"扫描 → 入库"这条链路在包内环境下也能走通
+          python3 - <<'PY'
+          import struct, wave
+          w = wave.open("probe.wav", "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
+          w.writeframes(b"\x00\x00" * 8000); w.close()
+          PY
+          env -i "$GITHUB_WORKSPACE/dist/linux-portable/run.sh" --cli --db /tmp/smoke/mu.db --scan /tmp/smoke | tee /tmp/smoke/out.txt
+          grep -q "新增 1" /tmp/smoke/out.txt
+          grep -q "曲库共 1 首" /tmp/smoke/out.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: artifacts/*.zip
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-portable
+          path: artifacts/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    name: windows x86_64
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+
+      # .cargo/config.toml 里的 +crt-static 负责"不依赖 VC++ 运行库",别用 RUSTFLAGS 覆盖
+      - name: 构建 release
+        run: cargo build --release -p mu-ui
+
+      - name: 校验产物形态(静态 CRT + GUI 子系统)
+        shell: pwsh
+        run: |
+          $exe = "target\release\mu.exe"
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($dll in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll') {
+            if ($text.Contains($dll)) { throw "仍在动态链接 $dll" }
+          }
+          $fs = [System.IO.File]::OpenRead((Resolve-Path $exe))
+          $br = [System.IO.BinaryReader]::new($fs)
+          $fs.Position = 0x3C; $lfanew = $br.ReadInt32()
+          $fs.Position = $lfanew + 0x18 + 0x44
+          $sub = $br.ReadUInt16(); $br.Close(); $fs.Close()
+          if ($sub -ne 2) { throw "Subsystem = $sub,期望 2(GUI)" }
+          "mu.exe $((Get-Item $exe).Length) 字节,Subsystem=GUI,静态 CRT"
+
+      - name: 打包
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          $zip = "artifacts\mu-rs-windows-x86_64.zip"
+          if (Test-Path $zip) { Remove-Item $zip -Force }
+          Compress-Archive -Path target\release\mu.exe, README.md, LICENSE -DestinationPath $zip -CompressionLevel Optimal
+          Get-Item $zip | Select-Object Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: artifacts/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: attach to release
+    needs: [linux, windows]
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: 拼 release 说明(CHANGELOG 对应小节 + 下载表)
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          ver="${tag#v}"
+          awk -v ver="$ver" '
+            $0 ~ "^## \\[" ver "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > body.md
+          if [ ! -s body.md ]; then
+            echo "CHANGELOG.md 里没有 $ver 这一节,先补上再发" >&2
+            exit 1
+          fi
+          {
+            echo ""
+            echo "## 下哪个"
+            echo ""
+            echo "| 文件 | 平台 | 说明 |"
+            echo "| --- | --- | --- |"
+            echo "| \`mu-rs-windows-x86_64.zip\` | Windows 10/11 x64 | 解压跑 \`mu.exe\`,静态 CRT 不依赖 VC++ 运行库,无控制台窗口 |"
+            echo "| \`mu-rs-linux-x86_64-portable.tar.gz\` | Linux | **推荐**,解压 \`./run.sh\`,自带 10 个非 glibc 依赖库 |"
+            echo "| \`mu-rs-linux-x86_64.zip\` | Linux | 单文件版,需系统已装 asound/fontconfig/freetype 等 |"
+            echo ""
+            echo "命令行:\`mu --cli --scan <目录>\` 扫库,\`mu --cli --lyrics <艺人> <标题>\` 取歌词。"
+          } >> body.md
+          cat body.md
+
+      - name: 创建或更新 release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          ls -l dist
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" dist/*.zip dist/*.tar.gz --clobber
+            gh release edit "$tag" --notes-file body.md
+          else
+            gh release create "$tag" --title "$tag" --notes-file body.md \
+              dist/*.zip dist/*.tar.gz
+          fi
+          gh release view "$tag" --json assets -q '.assets[] | "\(.name) \(.size)"'

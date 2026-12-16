@@ -1,6 +1,7 @@
 # μ · Mu (Rust 重写)
 
 [![CI](https://github.com/hhym/mu-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/hhym/mu-rs/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/hhym/mu-rs)](https://github.com/hhym/mu-rs/releases/latest)
 
 [Kreogist Mu](https://github.com/Kreogist/Mu) 的 Rust 重写:一个跨平台音乐库管理器。
 原版是 C++/Qt5 + 五类动态插件;本版把领域能力沉到 `mu-core`,UI 用 Slint 重画。
@@ -72,6 +73,18 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 
 配置文件:`%APPDATA%\mu\theme.txt`(其它平台 `$XDG_CONFIG_HOME/mu` 或 `~/.config/mu`),只存配色名。
 
+## 下载
+
+到 [Releases](https://github.com/hhym/mu-rs/releases/latest) 取现成包,不用自己编:
+
+| 文件 | 平台 | 说明 |
+| --- | --- | --- |
+| `mu-rs-windows-x86_64.zip` | Windows 10/11 x64 | 解压跑 `mu.exe`,静态 CRT,不装 VC++ 运行库,无控制台窗口 |
+| `mu-rs-linux-x86_64-portable.tar.gz` | Linux | 解压 `./run.sh`,自带 10 个非 glibc 依赖库(alsa/fontconfig/freetype/…) |
+| `mu-rs-linux-x86_64.zip` | Linux | 单文件版,需系统已装上述库 |
+
+Linux 包在 Ubuntu 22.04 上构建(glibc 2.35),覆盖 22.04 及更新的发行版。
+
 ## 构建
 
 ```sh
@@ -85,6 +98,15 @@ Windows 侧 `.cargo/config.toml` 里开了 `+crt-static`,产物不依赖 VC++ �
 Windows 的 release 构建带 `windows_subsystem = "windows"`,启动时不弹黑色控制台窗口;
 调试构建仍保留控制台方便看日志。此时 `--cli` 会在启动后 `AttachConsole` 挂到调用者
 终端(cmd / PowerShell 里照样能看到扫描结果),双击启动则安安静静只出界面。
+
+自己发包不用碰这两台机器:改 `Cargo.toml` 的版本号、在 `CHANGELOG.md` 补一节、打 tag 推上去,
+`.github/workflows/release.yml` 会在 Windows 和 Linux 上各建一次、打包并挂到 release。
+Linux 便携包用 `scripts/package-linux-portable.sh` 现打,本地想复现同款包:
+
+```sh
+cargo build --release -p mu-ui
+./scripts/package-linux-portable.sh target/release/mu dist/linux-portable
+```
 
 ## 当前能力
 

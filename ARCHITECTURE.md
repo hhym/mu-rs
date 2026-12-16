@@ -170,7 +170,16 @@ Slint 侧只有一个 `export global Icons`(两套 image 数组 + 16 个下标�
 
 PE 头 Subsystem 字段为 2(GUI),进程窗口枚举里不再出现 `ConsoleWindowClass`;真机验收时用这两点判断改动是否真的生效,而不是只看"没弹窗"。
 
-### 3.13 砍掉音乐商店
+### 3.14 发布:打 tag 即自动出包
+
+v0.1.0 的 Windows 包是手工编、手工传的:改一次代码要在 Windows 真机上跑十分钟 `cargo build`,再把 zip 传上去。这条路没法长期用,于是把发布也交给 CI(`.github/workflows/release.yml`,触发条件是 push `v*` tag):
+
+- 两个平台各建各的包,命名沿用 v0.1.0(`mu-rs-windows-x86_64.zip`、`mu-rs-linux-x86_64-portable.tar.gz`、`mu-rs-linux-x86_64.zip`),老链接不会失效。
+- Linux 打包逻辑抽成 `scripts/package-linux-portable.sh`,本地和 CI 共用一份:用 `ldd` 列出依赖,只拷非 glibc 的库(glibc 必须用运行机器自带的,拷过去直接崩),`run.sh` 通过 `LD_LIBRARY_PATH` 指回包内 `lib/`。构建机固定在 ubuntu-22.04,因为它的 glibc 2.35 正好是本项目的最低要求,顺带把「哪些发行版能用」这件事钉死。
+- release 说明由 CHANGELOG 的对应小节拼出来(awk 取 `## [x.y.z]` 到下一个 `## [` 之间),再追加一张「下哪个」的表。好处是版本说明只有一处维护地,坏处是**忘了写 CHANGELOG 会让发布 job 直接失败**——这是故意的,宁可红也不要发一个没说明的版本。
+- 发布 job 先 `gh release view` 探一下:存在就 `upload --clobber` + `edit --notes-file`,不存在就 `create`,所以重打同一个 tag 是幂等的。
+
+### 3.15 砍掉音乐商店
 
 原版 `knmusicstoreneteasebackend` 依赖 2018 年前的网易接口,已不可用。重写版不复活它。
 
@@ -248,9 +257,9 @@ CREATE TABLE tracks (
 
 ```bash
 cargo build --workspace          # 构建
-cargo test -p mu-core            # 27 个领域单测
+cargo test -p mu-core            # 39 个领域单测
 cargo test -p mu-lyrics          # 11 个取词/缓存单测
-cargo test                       # 合计 43 个
+cargo test                       # 合计 62 个
 cargo run -p mu-ui -- --cli --scan ./samples --db /tmp/mu.db   # 无头验证索引链路
 cargo run -p mu-ui               # 图形界面
 ```
@@ -263,3 +272,5 @@ CI(`.github/workflows/ci.yml`)跑两件事:
 - **Windows**:`cargo build --release` 之后先读 PE 头断言「没有 vcruntime/msvcp 引用 + Subsystem=2(GUI)」,再造一个 1 秒 WAV 跑 `--cli --scan`,断言输出里有「新增 1 / 曲库共 1 首」。最后上传 `mu.exe` 作为 artifact。
 
 Windows 那步必须用 `Start-Process -Wait -PassThru`:GUI 子系统程序在 PowerShell 里用 `& exe` 调用是**不等**的,`$LASTEXITCODE` 拿到的是上一条命令的返回值——第一版 CI 就是这么误判成功的。
+
+发布走 `.github/workflows/release.yml`(见 §3.14),和日常 CI 分开:日常 CI 每次 push 都跑单测,发布流水线只在打 tag 时跑,免得每次提交都产出三个几十 MB 的包。发布流水线里也带了一次 Linux 便携包冒烟——用 `env -i` 清空环境跑 `run.sh --scan`,验证「包内库够不够用」,这是 `ldd` 拷库那套最容易被忽略的失败点。
