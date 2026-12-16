@@ -1,0 +1,84 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  # 与本地一致的日志降噪,免得 CI 里 slint 的 debug 行把测试输出淹了
+  RUST_BACKTRACE: "1"
+
+jobs:
+  test:
+    name: test (linux)
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      # mu-ui 依赖 rodio(alsa)、slint(winit → xkbcommon / freetype / fontconfig)、lofty 等
+      - name: 安装构建依赖
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libasound2-dev libfontconfig1-dev libfreetype6-dev \
+            libxkbcommon-dev libx11-dev libxcb1-dev libgl1-mesa-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-test
+
+      - name: 单测
+        run: cargo test --workspace --no-fail-fast
+
+  windows:
+    name: build (windows, crt-static)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-release
+
+      # .cargo/config.toml 里已经写了 +crt-static,这里不能设 RUSTFLAGS 覆盖它
+      - name: 构建 release
+        run: cargo build --release -p mu-ui
+
+      - name: 校验产物形态(静态 CRT + GUI 子系统)
+        shell: pwsh
+        run: |
+          $exe = "target\release\mu.exe"
+          if (-not (Test-Path $exe)) { throw "没有产物: $exe" }
+          $bytes = [System.IO.File]::ReadAllBytes((Resolve-Path $exe))
+          $text = [System.Text.Encoding]::ASCII.GetString($bytes)
+          foreach ($dll in 'vcruntime140.dll','vcruntime140_1.dll','msvcp140.dll') {
+            if ($text.Contains($dll)) { throw "仍在动态链接 $dll,静态 CRT 没生效" }
+          }
+          $fs = [System.IO.File]::OpenRead((Resolve-Path $exe))
+          $br = [System.IO.BinaryReader]::new($fs)
+          $fs.Position = 0x3C; $lfanew = $br.ReadInt32()
+          $fs.Position = $lfanew + 0x18 + 0x44
+          $sub = $br.ReadUInt16()
+          $br.Close(); $fs.Close()
+          if ($sub -ne 2) { throw "PE Subsystem = $sub,期望 2(GUI),否则会弹控制台窗口" }
+          "mu.exe $((Get-Item $exe).Length) 字节,Subsystem=GUI,静态 CRT"
+
+      - name: CLI 冒烟
+        shell: pwsh
+        run: |
+          $db = Join-Path $env:TEMP "ci-smoke.db"
+          & target\release\mu.exe --cli --db $db --scan samples
+          if ($LASTEXITCODE -ne 0) { throw "CLI 扫描失败,退出码 $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mu-windows-x86_64
+          path: target/release/mu.exe
+          if-no-files-found: error

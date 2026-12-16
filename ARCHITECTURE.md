@@ -233,7 +233,7 @@ CREATE TABLE tracks (
 
 ## 7. 与原版的能力缺口(明确列出,避免误解)
 
-- 格式覆盖:原生路径覆盖 mp3/flac/ogg/opus/wav/m4a/aac/alac/aiff;**ape、wma、wv、tak、dsd、mpc、dts、ac3 走 ffmpeg 进程**,已实测可播(代价是不能原地 seek、无 gapless)。系统里没有 ffmpeg 时这些格式会明确报错,而不是静默失败。
+- 格式覆盖:原生路径覆盖 mp3/flac/ogg/opus/wav/m4a/aac/alac/aiff;**ape、wma、wv、tak、dsd、mpc、dts、ac3 走 ffmpeg 进程**,已实测可播(seek 是「杀进程 + `-ss` 重新拉起」,精度受关键帧影响,不是原地跳转;无 gapless)。系统里没有 ffmpeg 时这些格式会明确报错,而不是静默失败。
 - 标签写入:支持 ID3v2 / Vorbis Comments / MP4 ilst / APEv2,策略是「读整块标签 → 改字段 → 整体写回」,原有封面、歌词、自定义帧保留;写入后回读并同步数据库。ID3v1 不单独写(只在缺失标签区时新建主标签),没有标签区的容器(Mp4/Asf 等)按 lofty 默认行为建标签。
 - 无标签容器的入库:lofty 读不出(WMA/ASF 等)时用 ffprobe 兜底拿时长/码率,文件名当标题 —— 不让"标签不支持"变成"整首歌消失"。
 - 列表格式:m3u/m3u8、xspf、wpl、iTunes XML(`file://` → 路径、`%XX` 解码)、ttpl(`<Song><FileName>`)都能解析;写入只做了 m3u8 导出(导出即写 `#EXTINF` + 绝对路径)。
