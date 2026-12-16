@@ -80,6 +80,10 @@ cargo test  --release --workspace       # 62 项单测
 Windows 侧 `.cargo/config.toml` 里开了 `+crt-static`,产物不依赖 VC++ 运行库,可单文件分发;
 这一改会让依赖全量重编一次(本机约 54 分钟),之后增量正常。Linux 不需要额外配置。
 
+Windows 的 release 构建带 `windows_subsystem = "windows"`,启动时不弹黑色控制台窗口;
+调试构建仍保留控制台方便看日志。此时 `--cli` 会在启动后 `AttachConsole` 挂到调用者
+终端(cmd / PowerShell 里照样能看到扫描结果),双击启动则安安静静只出界面。
+
 ## 当前能力
 
 - 目录递归扫描 + SQLite 索引,按 `(mtime, size)` 增量更新
