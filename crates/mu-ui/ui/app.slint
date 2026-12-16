@@ -251,7 +251,8 @@ component MuGhostButton inherits Rectangle {
 
 component MuSlider inherits Rectangle {
     in property <float> value: 0.0;
-    callback changed(float);
+    // 别叫 `changed`:Slint 里它是属性变更处理器的关键字,同名会遮住真正的回调。
+    callback seek-to(float);
 
     height: 18px;
     background: transparent;
@@ -286,15 +287,18 @@ component MuSlider inherits Rectangle {
     }
 
     ta := TouchArea {
+        // 显式铺满:TouchArea 不写宽高时在布局里拿不到尺寸,拖动/单击都不会触发。
+        width: parent.width;
+        height: parent.height;
         // 拖动跟单击都要能跳:之前只接了 moved,点一下轨道没有任何反应。
         moved => {
             if (root.width > 0px) {
-                root.changed(max(0.0, min(1.0, ta.mouse-x / root.width)));
+                root.seek-to(max(0.0, min(1.0, ta.mouse-x / root.width)));
             }
         }
         clicked => {
             if (root.width > 0px) {
-                root.changed(max(0.0, min(1.0, ta.mouse-x / root.width)));
+                root.seek-to(max(0.0, min(1.0, ta.mouse-x / root.width)));
             }
         }
     }
@@ -1233,7 +1237,7 @@ export component MainWindow inherits Window {
                     MuSlider {
                         value: root.progress;
                         horizontal-stretch: 1;
-                        changed(v) => { root.seek(v); }
+                        seek-to(v) => { root.seek(v); }
                     }
 
                     Text {
@@ -1264,7 +1268,7 @@ export component MainWindow inherits Window {
                     MuSlider {
                         width: 84px;
                         value: root.volume;
-                        changed(v) => { root.set-volume(v); }
+                        seek-to(v) => { root.set-volume(v); }
                     }
                 }
             }

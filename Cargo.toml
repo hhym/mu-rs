@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/mu-core", "crates/mu-playback", "crates/mu-lyrics", "crates/mu-ui"]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.2.4"
 edition = "2021"
 license = "GPL-2.0-or-later"
 

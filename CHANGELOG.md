@@ -3,6 +3,17 @@
 版本号跟 `Cargo.toml` 的 `[workspace.package] version` 一致,打 tag `vX.Y.Z` 即触发
 `.github/workflows/release.yml` 自动构建并挂资产;release 说明直接取本文件对应小节。
 
+## [0.2.4] - 2026-12-16
+
+进度条拖动/单击的手感问题,跟着 0.2.3 一起收尾。
+
+### 修复
+
+- **`MuSlider` 的回调改名** `changed` → `seek-to`:`changed` 是 Slint 里属性变更处理器的关键字,
+  拿它当回调名容易被语义遮住,读代码的人会以为在监听属性变化。
+- **`TouchArea` 显式铺满**组件(`width/height: parent.width/height`):放在布局里时不给尺寸,
+  命中区域只剩 0 大小,拖动和单击都可能落空。
+
 ## [0.2.3] - 2026-12-16
 
 进度条和位置对不上:滑块(真位置)在 0:21,底下那截"已播"却飘在轨道中间。不是时间算错,
