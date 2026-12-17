@@ -446,6 +446,8 @@ export struct LyricLine {
 
 export component MainWindow inherits Window {
     title: "μ · Mu";
+    // 任务栏/标题栏图标:圆形金边绿 μ 徽标。
+    icon: @image-url("icons/logo.png");
     // 只给"首选尺寸"和下限,不写死 width/height:写死之后根元素的 min==max==preferred,
     // 窗口既不能被拖动改大小,set_size() 也会被立刻夹回去(重启后尺寸记不住就是这个原因)。
     preferred-width: 1360px;
@@ -589,8 +591,8 @@ export component MainWindow inherits Window {
 
                 Image {
                     source: @image-url("icons/logo.png");
-                    width: 28px;
-                    height: 28px;
+                    width: 30px;
+                    height: 30px;
                     image-fit: ImageFit.contain;
                     vertical-alignment: center;
                 }
@@ -949,7 +951,8 @@ export component MainWindow inherits Window {
                                 height: 236px;
                                 border-radius: Theme.soft ? 18px : 10px;
                                 clip: true;
-                                background: Theme.soft ? Theme.surface_alt : Theme.surface_alt;
+                                // 无封面时不铺底色,让圆形徽标直接浮在卡面上。
+                                background: root.has-cover || !Theme.soft ? Theme.surface_alt : transparent;
 
                                 Image {
                                     visible: root.has-cover;
@@ -962,8 +965,8 @@ export component MainWindow inherits Window {
                                 Image {
                                     visible: !root.has-cover;
                                     source: @image-url("icons/logo.png");
-                                    width: 58%;
-                                    height: 58%;
+                                    width: 72%;
+                                    height: 72%;
                                     x: (parent.width - self.width) / 2;
                                     y: (parent.height - self.height) / 2;
                                     image-fit: ImageFit.contain;
@@ -1160,12 +1163,13 @@ export component MainWindow inherits Window {
                                         height: 34px;
                                         border-radius: 6px;
                                         clip: true;
-                                        background: Theme.surface_alt;
+                                        // 队列行没有封面图,统一放圆形徽标,柔光下不铺灰底。
+                                        background: Theme.soft ? transparent : Theme.surface_alt;
 
                                         Image {
                                             source: @image-url("icons/logo.png");
-                                            width: 22px;
-                                            height: 22px;
+                                            width: Theme.soft ? 32px : 22px;
+                                            height: Theme.soft ? 32px : 22px;
                                             x: (parent.width - self.width) / 2;
                                             y: (parent.height - self.height) / 2;
                                             image-fit: ImageFit.contain;
@@ -1240,7 +1244,7 @@ export component MainWindow inherits Window {
                     height: 52px;
                     border-radius: Theme.soft ? 15px : 8px;
                     clip: true;
-                    background: Theme.soft ? Theme.surface_alt : Theme.surface_alt;
+                    background: root.has-cover || !Theme.soft ? Theme.surface_alt : transparent;
 
                     Image {
                         visible: root.has-cover;
@@ -1253,8 +1257,8 @@ export component MainWindow inherits Window {
                     Image {
                         visible: !root.has-cover;
                         source: @image-url("icons/logo.png");
-                        width: 34px;
-                        height: 34px;
+                        width: 44px;
+                        height: 44px;
                         x: (parent.width - self.width) / 2;
                         y: (parent.height - self.height) / 2;
                         image-fit: ImageFit.contain;
@@ -1532,6 +1536,7 @@ component MiniButton inherits Rectangle {
 
 export component MiniWindow inherits Window {
     title: "μ · 迷你播放器";
+    icon: @image-url("icons/logo.png");
     width: 384px;
     height: 144px;
     background: Theme.soft ? Theme.bg : Theme.surface;
@@ -1570,7 +1575,7 @@ export component MiniWindow inherits Window {
                 height: 102px;
                 border-radius: Theme.soft ? 16px : 10px;
                 clip: true;
-                background: Theme.surface_alt;
+                background: root.has-cover || !Theme.soft ? Theme.surface_alt : transparent;
 
                 Image {
                     visible: root.has-cover;
@@ -1583,8 +1588,8 @@ export component MiniWindow inherits Window {
                 Image {
                     visible: !root.has-cover;
                     source: @image-url("icons/logo.png");
-                    width: 56px;
-                    height: 56px;
+                    width: Theme.soft ? 86px : 56px;
+                    height: Theme.soft ? 86px : 56px;
                     x: (parent.width - self.width) / 2;
                     y: (parent.height - self.height) / 2;
                     image-fit: ImageFit.contain;
