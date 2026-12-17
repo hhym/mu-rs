@@ -587,12 +587,12 @@ export component MainWindow inherits Window {
                 padding-right: 16px;
                 spacing: 10px;
 
-                Text {
-                    text: "μ";
-                    color: Theme.primary;
-                    font-size: 24px;
+                Image {
+                    source: @image-url("icons/logo.png");
+                    width: 28px;
+                    height: 28px;
+                    image-fit: ImageFit.contain;
                     vertical-alignment: center;
-                    width: 24px;
                 }
 
                 MuInput {
@@ -959,13 +959,14 @@ export component MainWindow inherits Window {
                                     image-fit: ImageFit.cover;
                                 }
 
-                                Text {
+                                Image {
                                     visible: !root.has-cover;
-                                    text: "μ";
-                                    color: Theme.border_strong;
-                                    font-size: 46px;
-                                    horizontal-alignment: center;
-                                    vertical-alignment: center;
+                                    source: @image-url("icons/logo.png");
+                                    width: 58%;
+                                    height: 58%;
+                                    x: (parent.width - self.width) / 2;
+                                    y: (parent.height - self.height) / 2;
+                                    image-fit: ImageFit.contain;
                                 }
                             }
 
@@ -1161,12 +1162,13 @@ export component MainWindow inherits Window {
                                         clip: true;
                                         background: Theme.surface_alt;
 
-                                        Text {
-                                            text: "μ";
-                                            color: Theme.text_faint;
-                                            font-size: 14px;
-                                            horizontal-alignment: center;
-                                            vertical-alignment: center;
+                                        Image {
+                                            source: @image-url("icons/logo.png");
+                                            width: 22px;
+                                            height: 22px;
+                                            x: (parent.width - self.width) / 2;
+                                            y: (parent.height - self.height) / 2;
+                                            image-fit: ImageFit.contain;
                                         }
                                     }
 
@@ -1248,13 +1250,14 @@ export component MainWindow inherits Window {
                         image-fit: ImageFit.cover;
                     }
 
-                    Text {
+                    Image {
                         visible: !root.has-cover;
-                        text: "μ";
-                        color: Theme.text_faint;
-                        font-size: 20px;
-                        horizontal-alignment: center;
-                        vertical-alignment: center;
+                        source: @image-url("icons/logo.png");
+                        width: 34px;
+                        height: 34px;
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        image-fit: ImageFit.contain;
                     }
                 }
 
@@ -1506,14 +1509,17 @@ component MiniButton inherits Rectangle {
     in property <bool> primary: false;
     callback clicked();
 
-    width: primary ? 30px : 26px;
-    height: primary ? 30px : 26px;
+    width: primary ? (Theme.soft ? 34px : 30px) : (Theme.soft ? 30px : 26px);
+    height: primary ? (Theme.soft ? 34px : 30px) : (Theme.soft ? 30px : 26px);
     border-radius: self.width / 2;
-    background: ta.has-hover ? (primary ? Theme.primary_hover : Theme.surface_raise) : (primary ? Theme.primary : transparent);
+    background: ta.has-hover ? (primary ? Theme.primary_hover : Theme.surface_raise) : (primary ? Theme.primary : (Theme.soft ? Theme.card_hi : transparent));
+    drop-shadow-blur: primary && Theme.soft ? 12px : 0px;
+    drop-shadow-offset-y: primary && Theme.soft ? 4px : 0px;
+    drop-shadow-color: Theme.soft ? Theme.shadow : transparent;
 
     Icon {
         icon-id: root.icon-id;
-        size: primary ? 14px : 12px;
+        size: primary ? (Theme.soft ? 16px : 14px) : 12px;
         on-primary: root.primary;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -1526,9 +1532,9 @@ component MiniButton inherits Rectangle {
 
 export component MiniWindow inherits Window {
     title: "μ · 迷你播放器";
-    width: 372px;
-    height: 128px;
-    background: Theme.surface;
+    width: 384px;
+    height: 144px;
+    background: Theme.soft ? Theme.bg : Theme.surface;
     // 播放器的小窗应该一直浮在上面,否则点开浏览器就被盖住了。
     always-on-top: true;
 
@@ -1547,18 +1553,22 @@ export component MiniWindow inherits Window {
     callback restore();
 
     Rectangle {
-        background: Theme.surface;
-        border-width: 1px;
+        background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface;
+        border-radius: Theme.soft ? 20px : 0px;
+        border-width: Theme.soft ? 0px : 1px;
         border-color: Theme.border;
+        drop-shadow-blur: Theme.soft ? 22px : 0px;
+        drop-shadow-offset-y: Theme.soft ? 6px : 0px;
+        drop-shadow-color: Theme.soft ? Theme.shadow : transparent;
 
         HorizontalLayout {
-            padding: 12px;
+            padding: Theme.soft ? 14px : 12px;
             spacing: 12px;
 
             Rectangle {
                 width: 102px;
                 height: 102px;
-                border-radius: 10px;
+                border-radius: Theme.soft ? 16px : 10px;
                 clip: true;
                 background: Theme.surface_alt;
 
@@ -1570,13 +1580,14 @@ export component MiniWindow inherits Window {
                     image-fit: ImageFit.cover;
                 }
 
-                Text {
+                Image {
                     visible: !root.has-cover;
-                    text: "μ";
-                    color: Theme.text_faint;
-                    font-size: 34px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                    source: @image-url("icons/logo.png");
+                    width: 56px;
+                    height: 56px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    image-fit: ImageFit.contain;
                 }
             }
 
@@ -1598,16 +1609,16 @@ export component MiniWindow inherits Window {
                 }
 
                 Rectangle {
-                    height: 3px;
-                    border-radius: 2px;
-                    background: Theme.track;
+                    height: Theme.soft ? 6px : 3px;
+                    border-radius: 3px;
+                    background: Theme.soft ? Theme.surface_alt : Theme.track;
 
                     Rectangle {
                         x: 0px;
                         width: root.progress * parent.width;
-                        height: 3px;
-                        border-radius: 2px;
-                        background: Theme.primary;
+                        height: parent.height;
+                        border-radius: 3px;
+                        background: Theme.soft ? @linear-gradient(90deg, Theme.primary, Theme.accent) : Theme.primary;
                     }
                 }
 
