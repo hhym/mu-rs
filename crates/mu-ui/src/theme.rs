@@ -25,8 +25,8 @@ pub struct PaletteDef {
     pub accent: u32,
 }
 
-/// 顺序与文档一致:浅色 → 办公 → 深色 → 朋克 → 简约。
-pub const THEMES: [PaletteDef; 15] = [
+/// 顺序与文档一致:浅色 → 办公 → 深色 → 朋克 → 简约 → 柔光。
+pub const THEMES: [PaletteDef; 16] = [
     PaletteDef { name: "晨雾蓝", group: "浅色系", primary: 0x5B8DEF, bg: 0xF6F9FF, text: 0x1F2A37, accent: 0xFFB84C },
     PaletteDef { name: "樱粉白", group: "浅色系", primary: 0xF06292, bg: 0xFFF7FA, text: 0x33232A, accent: 0x7C5CFF },
     PaletteDef { name: "薄荷青", group: "浅色系", primary: 0x2FBF9B, bg: 0xF2FBF8, text: 0x19352B, accent: 0xFF8C5A },
@@ -42,7 +42,13 @@ pub const THEMES: [PaletteDef; 15] = [
     PaletteDef { name: "极简黑白", group: "简约系", primary: 0x111111, bg: 0xFFFFFF, text: 0x111111, accent: 0x111111 },
     PaletteDef { name: "暖灰单色", group: "简约系", primary: 0x2B2B2B, bg: 0xF7F6F4, text: 0x1A1A1A, accent: 0xD97757 },
     PaletteDef { name: "冷灰蓝点", group: "简约系", primary: 0x111827, bg: 0xFFFFFF, text: 0x111827, accent: 0x2563EB },
+    // 柔光:参考文献是"浅灰绿底 + 奶油白浮起卡片 + 松绿主色"的拟物柔光风,
+    // 卡片不是靠描边分层,而是靠上下两条柔和渐变 + 外投影,所以单列一个分组。
+    PaletteDef { name: "柔光", group: "柔光系", primary: 0x4C7668, bg: 0xE8EDE9, text: 0x2F3734, accent: 0x365C50 },
 ];
+
+/// 「柔光」这套不只是换色:卡片要浮起来(渐变 + 外投影)、圆角要更圆。
+pub const SOFT_THEME: &str = "柔光";
 
 /// 认不出来的名字(或被手工删了)都落到这一套。
 pub const DEFAULT_THEME: &str = "午夜紫灰";
@@ -99,6 +105,12 @@ struct Resolved {
     accent: Rgb,
     danger: Rgb,
     track: Rgb,
+    /// 卡片渐变的上下两端。普通配色两端同色(等于平面卡片),柔光是一浅一深的浮起面。
+    card_hi: Rgb,
+    card_lo: Rgb,
+    /// 卡片外投影;不用柔光时给全透明,Slint 那边直接照读。
+    shadow: Color,
+    soft: bool,
     scrim_alpha: u8,
     dark: bool,
 }
@@ -156,10 +168,25 @@ fn resolve(def: &PaletteDef) -> Resolved {
     let danger = if dark { (255u8, 139u8, 139u8) } else { (200u8, 46u8, 46u8) };
     let scrim_alpha = if dark { 200u8 } else { 90u8 };
 
+    // 柔光:卡片比底色更亮(近白的奶油面),阴影用底色压暗的灰绿,不描边。
+    let soft = def.name == SOFT_THEME;
+    let (card_hi, card_lo, shadow) = if soft {
+        (
+            mix(bg, white, 0.86),
+            mix(bg, white, 0.08),
+            Color::from_argb_u8(66, 118, 134, 126),
+        )
+    } else if dark {
+        (surface, surface, Color::from_argb_u8(0, 0, 0, 0))
+    } else {
+        (surface, surface, Color::from_argb_u8(0, 0, 0, 0))
+    };
+
     Resolved {
         bg, surface, surface_alt, surface_deep, surface_raise, row_hover, selection,
         border, border_strong, input_bg, text, text_muted, text_faint,
-        primary, primary_hover, on_primary, on_primary_dark, accent, danger, track, scrim_alpha, dark,
+        primary, primary_hover, on_primary, on_primary_dark, accent, danger, track,
+        card_hi, card_lo, shadow, soft, scrim_alpha, dark,
     }
 }
 
@@ -186,6 +213,10 @@ fn write(g: Theme<'_>, r: &Resolved) {
     g.set_accent(c(r.accent));
     g.set_danger(c(r.danger));
     g.set_track(c(r.track));
+    g.set_card_hi(c(r.card_hi));
+    g.set_card_lo(c(r.card_lo));
+    g.set_shadow(r.shadow);
+    g.set_soft(r.soft);
     g.set_scrim(Color::from_argb_u8(r.scrim_alpha, 0, 0, 0));
     g.set_dark(r.dark);
 }
@@ -235,7 +266,7 @@ mod tests {
         let mut names: Vec<&str> = THEMES.iter().map(|t| t.name).collect();
         names.sort();
         names.dedup();
-        assert_eq!(names.len(), 15);
+        assert_eq!(names.len(), 16);
     }
 
     #[test]
@@ -244,7 +275,7 @@ mod tests {
             let dark = is_dark(t);
             match t.group {
                 "深色系" | "朋克系" => assert!(dark, "{} 应该是深色底", t.name),
-                "浅色系" | "办公系" | "简约系" => assert!(!dark, "{} 应该是浅色底", t.name),
+                "浅色系" | "办公系" | "简约系" | "柔光系" => assert!(!dark, "{} 应该是浅色底", t.name),
                 other => panic!("未知分组 {other}"),
             }
         }
@@ -287,7 +318,24 @@ mod tests {
     #[test]
     fn saved_name_round_trips() {
         assert_eq!(index_of("酸绿玫红").map(|i| THEMES[i].bg), Some(0x101014));
+        assert_eq!(index_of("柔光").map(|i| THEMES[i].primary), Some(0x4C7668));
         assert!(index_of("不存在的主题").is_none());
+    }
+
+    /// 柔光是唯一一套"浮起卡片"的配色:卡片两端色必须一浅一深,否则卡片会隐形。
+    #[test]
+    fn soft_theme_has_floating_cards() {
+        for t in &THEMES {
+            let r = resolve(t);
+            if t.name == SOFT_THEME {
+                assert!(r.soft);
+                assert_ne!(r.card_hi, r.card_lo, "柔光卡片的两端色不能相同");
+                assert!(luminance(r.card_hi) > luminance(r.bg), "柔光卡片应比底色更亮");
+            } else {
+                assert!(!r.soft, "{} 不该走浮起卡片", t.name);
+                assert_eq!(r.card_hi, r.card_lo);
+            }
+        }
     }
 
     /// 图标不能染色,只能靠 on_primary_dark 挑深/浅两套 SVG,所以它必须和 on_primary 严格一致。

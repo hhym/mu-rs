@@ -59,6 +59,12 @@ export global Theme {
     in-out property <color> accent: #ffb84c;
     in-out property <color> danger: #ff8b8b;
     in-out property <color> track: #2f3341;
+    // 卡片渐变两端 + 外投影:普通配色两端同色(纯平面卡片),「柔光」是一浅一深的浮起面。
+    in-out property <color> card_hi: #16181f;
+    in-out property <color> card_lo: #16181f;
+    in-out property <color> shadow: #00000000;
+    // 柔光模式:圆角更大、卡片浮起、播放键是大圆钮。
+    in-out property <bool> soft: false;
     in-out property <color> scrim: #000000b4;
     in-out property <bool> dark: true;
     // 主色上的前景是不是深色(Rust 按对比度算出来的)。图标不能像文字那样染色,
@@ -150,10 +156,10 @@ component MuInput inherits Rectangle {
     callback edited(string);
     callback accepted(string);
 
-    height: 32px;
-    border-radius: 6px;
+    height: Theme.soft ? 38px : 32px;
+    border-radius: Theme.soft ? 14px : 6px;
     background: Theme.input_bg;
-    border-width: 1px;
+    border-width: Theme.soft ? 0px : 1px;
     border-color: input.has-focus ? Theme.primary : Theme.border;
 
     Icon {
@@ -195,10 +201,13 @@ component MuButton inherits Rectangle {
     in property <int> icon-id: 0;
     callback clicked();
 
-    width: root.icon-only ? 40px : 66px;
-    height: 32px;
-    border-radius: 6px;
+    width: root.icon-only ? (Theme.soft ? 44px : 40px) : 66px;
+    height: Theme.soft ? 38px : 32px;
+    border-radius: Theme.soft ? 14px : 6px;
     background: ta.has-hover ? Theme.primary_hover : Theme.primary;
+    drop-shadow-blur: Theme.soft ? 14px : 0px;
+    drop-shadow-offset-y: Theme.soft ? 5px : 0px;
+    drop-shadow-color: Theme.soft ? Theme.shadow : transparent;
 
     HorizontalLayout {
         alignment: center;
@@ -230,10 +239,10 @@ component MuGhostButton inherits Rectangle {
     callback clicked();
 
     width: 66px;
-    height: 32px;
-    border-radius: 6px;
-    background: ta.has-hover ? Theme.row_hover : Theme.surface_alt;
-    border-width: 1px;
+    height: Theme.soft ? 38px : 32px;
+    border-radius: Theme.soft ? 13px : 6px;
+    background: ta.has-hover ? Theme.row_hover : (Theme.soft ? Theme.card_lo : Theme.surface_alt);
+    border-width: Theme.soft ? 0px : 1px;
     border-color: Theme.border;
 
     Text {
@@ -254,36 +263,41 @@ component MuSlider inherits Rectangle {
     // 别叫 `changed`:Slint 里它是属性变更处理器的关键字,同名会遮住真正的回调。
     callback seek-to(float);
 
-    height: 18px;
+    height: Theme.soft ? 22px : 18px;
     background: transparent;
 
+    // 轨道:柔光下更粗、更浅,像嵌进卡面的一道槽。
     Rectangle {
         x: 0px;
-        y: (parent.height - 4px) / 2;
+        y: (parent.height - (Theme.soft ? 8px : 4px)) / 2;
         width: parent.width;
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.border;
+        height: Theme.soft ? 8px : 4px;
+        border-radius: 4px;
+        background: Theme.soft ? Theme.surface_alt : Theme.border;
     }
 
     // x 必须显式写 0:在 Rectangle 里塞一个只给了 width 的子元素时,Slint 会把它
     // 水平居中(不是靠左),结果"已播段"变成飘在轨道中间的一小截,和滑块位置对不上。
     Rectangle {
         x: 0px;
-        y: (parent.height - 4px) / 2;
+        y: (parent.height - (Theme.soft ? 8px : 4px)) / 2;
         width: parent.width * root.value;
-        height: 4px;
-        border-radius: 2px;
-        background: Theme.primary;
+        height: Theme.soft ? 8px : 4px;
+        border-radius: 4px;
+        background: Theme.soft ? @linear-gradient(90deg, Theme.primary, Theme.accent) : Theme.primary;
     }
 
+    // 滑块:柔光下是一颗白色小圆钮,带一点投影。
     Rectangle {
-        x: (parent.width - 12px) * root.value;
-        y: (parent.height - 12px) / 2;
-        width: 12px;
-        height: 12px;
-        border-radius: 6px;
-        background: ta.has-hover || ta.pressed ? #ffffff : Theme.text_muted;
+        x: (parent.width - (Theme.soft ? 18px : 12px)) * root.value;
+        y: (parent.height - (Theme.soft ? 18px : 12px)) / 2;
+        width: Theme.soft ? 18px : 12px;
+        height: Theme.soft ? 18px : 12px;
+        border-radius: self.width / 2;
+        background: ta.has-hover || ta.pressed ? #ffffff : (Theme.soft ? #ffffff : Theme.text_muted);
+        drop-shadow-blur: Theme.soft ? 6px : 0px;
+        drop-shadow-offset-y: Theme.soft ? 2px : 0px;
+        drop-shadow-color: Theme.soft ? Theme.shadow : transparent;
     }
 
     ta := TouchArea {
@@ -296,9 +310,13 @@ component MuSlider inherits Rectangle {
                 root.seek-to(max(0.0, min(1.0, ta.mouse-x / root.width)));
             }
         }
-        clicked => {
-            if (root.width > 0px) {
-                root.seek-to(max(0.0, min(1.0, ta.mouse-x / root.width)));
+        // 单击跳转走 pointer-event:TouchArea 的 `clicked` 在轨道上实测常常不触发。
+        // 这版 Slint 的 PointerEvent 不给坐标,位置仍从 ta.mouse-x 取。
+        pointer-event(event) => {
+            if (event.kind == PointerEventKind.down || event.kind == PointerEventKind.up) {
+                if (root.width > 0px) {
+                    root.seek-to(max(0.0, min(1.0, ta.mouse-x / root.width)));
+                }
             }
         }
     }
@@ -311,9 +329,11 @@ component SidebarItem inherits Rectangle {
     in property <int> icon-id: 0;
     callback clicked();
 
-    height: 36px;
-    border-radius: 6px;
-    background: active ? Theme.surface_raise : (ta.has-hover ? Theme.row_hover : transparent);
+    height: Theme.soft ? 40px : 36px;
+    border-radius: Theme.soft ? 14px : 6px;
+    background: active
+        ? (Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface_raise)
+        : (ta.has-hover ? Theme.row_hover : transparent);
 
     Icon {
         visible: root.has-icon;
@@ -341,14 +361,17 @@ component TransportButton inherits Rectangle {
     in property <bool> primary: false;
     callback clicked();
 
-    width: primary ? 38px : 34px;
-    height: primary ? 38px : 34px;
+    width: primary ? (Theme.soft ? 54px : 38px) : (Theme.soft ? 40px : 34px);
+    height: primary ? (Theme.soft ? 54px : 38px) : (Theme.soft ? 40px : 34px);
     border-radius: self.width / 2;
     background: ta.has-hover ? (primary ? Theme.primary_hover : Theme.surface_raise) : (primary ? Theme.primary : transparent);
+    drop-shadow-blur: primary && Theme.soft ? 16px : 0px;
+    drop-shadow-offset-y: primary && Theme.soft ? 6px : 0px;
+    drop-shadow-color: Theme.soft ? Theme.shadow : transparent;
 
     Icon {
         icon-id: root.icon-id;
-        size: primary ? 16px : 14px;
+        size: primary ? (Theme.soft ? 22px : 16px) : 14px;
         on-primary: root.primary;
         x: (root.width - self.width) / 2;
         y: (root.height - self.height) / 2;
@@ -557,7 +580,7 @@ export component MainWindow inherits Window {
         // ── 顶部工具栏 ──────────────────────────────────────
         Rectangle {
             height: 56px;
-            background: Theme.surface_alt;
+            background: Theme.soft ? Theme.bg : Theme.surface_alt;
 
             HorizontalLayout {
                 padding-left: 16px;
@@ -624,12 +647,18 @@ export component MainWindow inherits Window {
 
         // ── 主体 ───────────────────────────────────────────
         HorizontalLayout {
-            spacing: 0px;
+            spacing: Theme.soft ? 14px : 0px;
+            padding: Theme.soft ? 14px : 0px;
+            padding-bottom: 0px;
 
             // 侧栏
             Rectangle {
                 width: 190px;
-                background: Theme.surface_deep;
+                border-radius: Theme.soft ? 22px : 0px;
+                background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface_deep;
+                drop-shadow-blur: Theme.soft ? 24px : 0px;
+                drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                drop-shadow-color: Theme.shadow;
 
                 VerticalLayout {
                     padding: 12px;
@@ -692,8 +721,8 @@ export component MainWindow inherits Window {
             // ── 中央区:上半 = 曲目表 + 正在播放卡,下半 = 歌词卡 ──
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 12px;
-                padding: 12px;
+                spacing: Theme.soft ? 14px : 12px;
+                padding: Theme.soft ? 0px : 12px;
                 min-height: 0px;
 
                 HorizontalLayout {
@@ -703,9 +732,12 @@ export component MainWindow inherits Window {
                     // 曲目表
                     Rectangle {
                         horizontal-stretch: 1;
-                        border-radius: 10px;
+                        border-radius: Theme.soft ? 22px : 10px;
                         clip: true;
-                        background: Theme.surface;
+                        background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface;
+                        drop-shadow-blur: Theme.soft ? 24px : 0px;
+                        drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                        drop-shadow-color: Theme.shadow;
 
                         VerticalLayout {
                             spacing: 0px;
@@ -813,8 +845,12 @@ export component MainWindow inherits Window {
                                 min-height: 0px;
 
                                 VerticalLayout {
+                                    padding: Theme.soft ? 6px : 0px;
+                                    spacing: Theme.soft ? 2px : 0px;
+
                                     for row in root.tracks : Rectangle {
                                         height: 44px;
+                                        border-radius: Theme.soft ? 12px : 0px;
                                         background: row.playing ? Theme.selection : (ta.has-hover ? Theme.row_hover : transparent);
 
                                         HorizontalLayout {
@@ -899,8 +935,11 @@ export component MainWindow inherits Window {
                     Rectangle {
                         width: root.show-card ? 268px : 0px;
                         clip: true;
-                        border-radius: 10px;
-                        background: Theme.surface;
+                        border-radius: Theme.soft ? 22px : 10px;
+                        background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface;
+                        drop-shadow-blur: Theme.soft ? 24px : 0px;
+                        drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                        drop-shadow-color: Theme.shadow;
 
                         VerticalLayout {
                             padding: 16px;
@@ -908,9 +947,9 @@ export component MainWindow inherits Window {
 
                             Rectangle {
                                 height: 236px;
-                                border-radius: 10px;
+                                border-radius: Theme.soft ? 18px : 10px;
                                 clip: true;
-                                background: Theme.surface_alt;
+                                background: Theme.soft ? Theme.surface_alt : Theme.surface_alt;
 
                                 Image {
                                     visible: root.has-cover;
@@ -965,9 +1004,12 @@ export component MainWindow inherits Window {
                 Rectangle {
                     preferred-height: 210px;
                     min-height: 120px;
-                    border-radius: 10px;
+                    border-radius: Theme.soft ? 22px : 10px;
                     clip: true;
-                    background: Theme.surface;
+                    background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface;
+                    drop-shadow-blur: Theme.soft ? 24px : 0px;
+                    drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                    drop-shadow-color: Theme.shadow;
 
                     VerticalLayout {
                         padding-top: 12px;
@@ -1031,7 +1073,11 @@ export component MainWindow inherits Window {
             Rectangle {
                 width: root.show-queue ? 272px : 0px;
                 clip: true;
-                background: Theme.surface_deep;
+                border-radius: Theme.soft ? 22px : 0px;
+                background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface_deep;
+                drop-shadow-blur: Theme.soft ? 24px : 0px;
+                drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                drop-shadow-color: Theme.shadow;
 
                 VerticalLayout {
                     spacing: 2px;
@@ -1100,7 +1146,7 @@ export component MainWindow inherits Window {
 
                             for q in root.queue-rows : Rectangle {
                                 height: 46px;
-                                border-radius: 6px;
+                                border-radius: Theme.soft ? 13px : 6px;
                                 background: q.playing ? Theme.selection : (taq.has-hover ? Theme.row_hover : transparent);
 
                                 HorizontalLayout {
@@ -1167,22 +1213,32 @@ export component MainWindow inherits Window {
         }
 
         // ── 播放条 ─────────────────────────────────────────
+        // 柔光下播放条是"浮在底部的一张圆角卡":外面留 14/6 的边,里面才是卡片本体。
         Rectangle {
-            height: 84px;
-            background: Theme.surface_alt;
-            border-width: 1px;
-            border-color: Theme.surface_alt;
+            height: Theme.soft ? 118px : 84px;
+            background: Theme.soft ? Theme.bg : Theme.surface_alt;
+
+            Rectangle {
+                x: Theme.soft ? 14px : 0px;
+                y: Theme.soft ? 6px : 0px;
+                width: parent.width - (Theme.soft ? 28px : 0px);
+                height: parent.height - (Theme.soft ? 12px : 0px);
+                border-radius: Theme.soft ? 24px : 0px;
+                background: Theme.soft ? @linear-gradient(145deg, Theme.card_hi, Theme.card_lo) : Theme.surface_alt;
+                drop-shadow-blur: Theme.soft ? 26px : 0px;
+                drop-shadow-offset-y: Theme.soft ? 8px : 0px;
+                drop-shadow-color: Theme.shadow;
 
             HorizontalLayout {
-                padding: 14px;
+                padding: Theme.soft ? 12px : 14px;
                 spacing: 12px;
 
                 Rectangle {
                     width: 52px;
                     height: 52px;
-                    border-radius: 8px;
+                    border-radius: Theme.soft ? 15px : 8px;
                     clip: true;
-                    background: Theme.surface_alt;
+                    background: Theme.soft ? Theme.surface_alt : Theme.surface_alt;
 
                     Image {
                         visible: root.has-cover;
@@ -1221,44 +1277,55 @@ export component MainWindow inherits Window {
                     }
                 }
 
-                HorizontalLayout {
-                    spacing: 8px;
+                // 中间列按柔光稿排:上排是走带键(居中),下排是 时间—进度—时长。
+                VerticalLayout {
                     horizontal-stretch: 1;
+                    spacing: 6px;
+                    alignment: center;
 
-                    Text {
-                        text: root.position-text;
-                        color: Theme.text_faint;
-                        font-size: 11px;
-                        width: 42px;
-                        horizontal-alignment: right;
-                        vertical-alignment: center;
+                    HorizontalLayout {
+                        alignment: center;
+                        spacing: 10px;
+
+                        TransportButton { icon-id: Icons.prev; clicked => { root.prev-track(); } }
+                        TransportButton {
+                            icon-id: root.playing ? Icons.pause : Icons.play;
+                            primary: true;
+                            clicked => { root.toggle-play(); }
+                        }
+                        TransportButton { icon-id: Icons.next; clicked => { root.next-track(); } }
                     }
 
-                    MuSlider {
-                        value: root.progress;
-                        horizontal-stretch: 1;
-                        seek-to(v) => { root.seek(v); }
-                    }
+                    HorizontalLayout {
+                        spacing: 8px;
 
-                    Text {
-                        text: root.duration-text;
-                        color: Theme.text_faint;
-                        font-size: 11px;
-                        width: 42px;
-                        vertical-alignment: center;
+                        Text {
+                            text: root.position-text;
+                            color: Theme.text_faint;
+                            font-size: 11px;
+                            width: 42px;
+                            horizontal-alignment: right;
+                            vertical-alignment: center;
+                        }
+
+                        MuSlider {
+                            value: root.progress;
+                            horizontal-stretch: 1;
+                            seek-to(v) => { root.seek(v); }
+                        }
+
+                        Text {
+                            text: root.duration-text;
+                            color: Theme.text_faint;
+                            font-size: 11px;
+                            width: 42px;
+                            vertical-alignment: center;
+                        }
                     }
                 }
 
                 HorizontalLayout {
-                    spacing: 4px;
-
-                    TransportButton { icon-id: Icons.prev; clicked => { root.prev-track(); } }
-                    TransportButton {
-                        icon-id: root.playing ? Icons.pause : Icons.play;
-                        primary: true;
-                        clicked => { root.toggle-play(); }
-                    }
-                    TransportButton { icon-id: Icons.next; clicked => { root.next-track(); } }
+                    spacing: 8px;
 
                     Icon {
                         icon-id: root.volume <= 0.01 ? Icons.mute : Icons.volume;
@@ -1271,6 +1338,7 @@ export component MainWindow inherits Window {
                         seek-to(v) => { root.set-volume(v); }
                     }
                 }
+            }
             }
         }
         }
@@ -1323,7 +1391,7 @@ export component MainWindow inherits Window {
                     }
 
                     Text {
-                        text: "15 套配色,四色(主色 / 背景 / 文字 / 点缀)其余色阶自动派生;点一下立即生效,并记进配置文件,下次启动沿用。";
+                        text: "16 套配色,四色(主色 / 背景 / 文字 / 点缀)其余色阶自动派生;点一下立即生效,并记进配置文件,下次启动沿用。";
                         color: Theme.text_faint;
                         font-size: 11px;
                         wrap: word-wrap;
