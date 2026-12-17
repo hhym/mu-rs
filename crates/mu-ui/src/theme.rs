@@ -50,8 +50,8 @@ pub const THEMES: [PaletteDef; 16] = [
 /// 「柔光」这套不只是换色:卡片要浮起来(渐变 + 外投影)、圆角要更圆。
 pub const SOFT_THEME: &str = "柔光";
 
-/// 认不出来的名字(或被手工删了)都落到这一套。
-pub const DEFAULT_THEME: &str = "午夜紫灰";
+/// 认不出来的名字(或被手工删了)都落到这一套。新装用户默认就是柔光。
+pub const DEFAULT_THEME: &str = "柔光";
 
 type Rgb = (u8, u8, u8);
 
@@ -313,6 +313,12 @@ mod tests {
             let ratio = if a > b { a / b } else { b / a };
             assert!(ratio >= 3.0, "{} 次要文字对比度只有 {ratio:.1}", t.name);
         }
+    }
+
+    #[test]
+    fn default_theme_is_soft() {
+        assert_eq!(index_of(DEFAULT_THEME), Some(THEMES.len() - 1));
+        assert_eq!(DEFAULT_THEME, SOFT_THEME);
     }
 
     #[test]

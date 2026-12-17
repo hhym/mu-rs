@@ -3,6 +3,20 @@
 版本号跟 `Cargo.toml` 的 `[workspace.package] version` 一致,打 tag `vX.Y.Z` 即触发
 `.github/workflows/release.yml` 自动构建并挂资产;release 说明直接取本文件对应小节。
 
+## [0.2.8] - 2026-12-18
+
+把柔光定为默认外观,并让 exe 在资源管理器里也显示圆形徽标。
+
+### 改动
+
+- **默认配色改为「柔光」**:新装或者没有 `theme.txt` 的用户直接进柔光界面(以前是午夜紫灰)。
+  已经存过配色的用户不受影响,照旧读自己的 `theme.txt`。新增 `default_theme_is_soft` 单测锁住这个约定。
+- **exe 图标**:`build.rs` 在 Windows 宿主构建时用 `winres` 把 `ui/icons/mu.ico`
+  (256/128/64/48/32/16 六档)写进资源段,资源管理器、任务栏、快捷方式里看到的都是圆形金边 μ;
+  另外顺手写了 ProductName / FileDescription / Copyright。Linux 构建不引入 winres。
+- **启动打点**:窗口创建完成后打一行 `窗口创建耗时 xx ms`,用来区分"库/音频后端慢"还是
+  "Slint 后端初始化慢"。本机 Linux 实测 204ms;Windows 上首启 5~6 秒的现象这一段能直接看出来。
+
 ## [0.2.7] - 2026-12-17
 
 换 logo:用户给了一张圆形金边 + 绿色 μ 的徽标,替换原来那张方形图标,并补上窗口图标。

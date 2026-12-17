@@ -75,7 +75,7 @@ cargo run -p mu-ui -- --cli --db /tmp/mu.db --set-tag "samples/夜航星/01 夜�
 
 | 文件 | 内容 |
 | --- | --- |
-| `theme.txt` | 只存配色名,如 `午夜紫灰` |
+| `theme.txt` | 只存配色名,如 `柔光`(默认) / `晨雾蓝` / `午夜紫灰` |
 | `settings.ini` | `volume=` / `scan_path=` / `window=宽x高`,删掉某一行就回到默认值 |
 | `library.db` | 曲库(SQLite)。Windows 上就放在这个目录里;其它平台按 XDG 放在 `~/.local/share/mu/library.db` |
 

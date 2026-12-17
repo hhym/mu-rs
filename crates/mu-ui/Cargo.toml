@@ -20,3 +20,7 @@ slint = "1"
 
 [build-dependencies]
 slint-build = "1"
+
+# 只在 Windows 宿主构建时引入:把圆形徽标写进 exe 的图标资源段。
+[target.'cfg(windows)'.build-dependencies]
+winres = "0.1"

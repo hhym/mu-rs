@@ -226,10 +226,14 @@ fn main() -> anyhow::Result<()> {
     };
     state.rebuild_view();
     let backend = state.engine.backend_name();
+    let started = std::time::Instant::now();
     tracing::info!("已载入 {} 首曲目,音频后端:{}", state.all.len(), backend);
 
     let ui = MainWindow::new()?;
     let mini = MiniWindow::new()?;
+    // 启动耗时分段打点:库/音频后端的时间在建窗口之前,这里到窗口建好为止的都是
+    // Slint + GPU/软件渲染的初始化;用户看到"双击没反应"基本就耗在这一段。
+    tracing::info!("窗口创建耗时 {:?}(含 slint 后端初始化)", started.elapsed());
     let model: SharedModel = Rc::new(VecModel::<TrackRow>::default());
     ui.set_tracks(ModelRc::from(model.clone()));
     ui.set_queue_rows(ModelRc::from(queue_model.clone()));
